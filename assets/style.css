@@ -43,6 +43,46 @@ window {
   margin: 6px 24px;
 }
 
-.ff-empty {
+
+/* Dual pane view */
+
+.ff-panes {
+  padding: 10px;
+}
+
+.ff-panes > separator {
+  background: none;
+  min-width: 10px;
+}
+
+.ff-pane {
+  background-color: @ff_surface;
+  border: 1px solid @ff_border;
+  border-radius: 8px;
+}
+
+.ff-pane.active {
+  border-color: @ff_accent;
+}
+
+.ff-path-bar {
+  background-color: @ff_bg;
+  border-radius: 6px;
+  margin: 10px;
+  padding: 6px 10px;
+}
+
+.ff-crumb,
+.ff-crumb-current {
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.ff-crumb-current {
+  background-color: alpha(@ff_accent, 0.85);
+  color: white;
+}
+
+.ff-crumb-sep {
   color: @ff_muted;
 }
