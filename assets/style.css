@@ -1,0 +1,48 @@
+/* FerroFiles — dark theme with a copper accent. */
+
+@define-color ff_bg #161b22;
+@define-color ff_surface #1f252e;
+@define-color ff_border #2d3440;
+@define-color ff_text #e6e8eb;
+@define-color ff_muted #8b949e;
+@define-color ff_accent #c8714a;
+
+window {
+  background-color: @ff_bg;
+  color: @ff_text;
+}
+
+.ff-header {
+  background-color: @ff_bg;
+  border-bottom: 1px solid @ff_border;
+  padding: 6px 8px;
+}
+
+.ff-brand {
+  margin: 0 16px 0 4px;
+  font-weight: 700;
+  font-size: 1.15em;
+}
+
+.ff-brand image {
+  color: @ff_accent;
+}
+
+.ff-nav-button {
+  background-color: @ff_surface;
+  border: 1px solid @ff_border;
+  border-radius: 6px;
+  min-width: 36px;
+  min-height: 28px;
+}
+
+.ff-search {
+  background-color: @ff_surface;
+  border: 1px solid @ff_border;
+  border-radius: 6px;
+  margin: 6px 24px;
+}
+
+.ff-empty {
+  color: @ff_muted;
+}

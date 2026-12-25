@@ -1,0 +1,22 @@
+pub mod window;
+
+use gtk::gdk;
+
+/// Loads the application stylesheet and prefers the dark variant of the theme.
+pub fn load_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("../../assets/style.css"));
+
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    }
+}
