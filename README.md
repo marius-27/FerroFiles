@@ -2,7 +2,50 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
-> Status: early development. The window opens; panes and file operations are not implemented yet.
+> Status: MVP in progress. Browsing, sorting, create/rename, copy/move
+> with progress and cancel, and the trash work; search is not implemented
+> yet.
+
+## Features
+
+- Two independent panes with breadcrumbs, typed paths (`~` works), back/forward
+  history, sorting by name, size, date or type, and a hidden-files toggle.
+- New folder, rename, copy and move between panes (files, folders, links),
+  move to the trash. There is no permanent delete.
+- Long copies and moves show progress and can be cancelled.
+
+## Keyboard shortcuts
+
+Shortcuts act on the active pane (highlighted border). Keys typed into a text
+field, such as the path field, are left to the field.
+
+| Key | Action |
+| --- | --- |
+| Tab | Switch pane |
+| Enter | Open folder / open file in its default application |
+| Alt+Up | Parent folder |
+| Alt+Left / Alt+Right | Back / forward |
+| Ctrl+R | Refresh |
+| F2 | Rename |
+| F5 | Copy to the other pane |
+| F6 | Move to the other pane |
+| F7 | New folder |
+| Delete | Move to the trash (with confirmation) |
+| Esc | Cancel the running operation, otherwise clear the selection |
+
+Mouse back/forward side buttons also work in each pane.
+
+## Safety rules
+
+- Nothing is ever overwritten. Name conflicts are reported and both items are kept.
+- Copies are written to a temporary file and published only when complete.
+  A failed or cancelled copy removes only what it created.
+- A move between disks copies, verifies the copy, and only then removes the
+  source. If the source cannot be removed, that is reported and the copy stays.
+- Symbolic links are copied as links and never followed. Copying a folder into
+  itself is refused.
+- The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
+  trash, the operation fails and the files stay where they are.
 
 ## Requirements
 
@@ -30,3 +73,40 @@ cargo check --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+Automated tests cover the logic: listing, sorting, names, navigation history,
+create/rename, copy/move (conflicts, cancellation, cross-device fallback,
+links) and the trash. Every test works only inside temporary directories.
+Trash tests point `HOME` and `XDG_DATA_HOME` there, so your real trash is not
+touched. `tests/mvp_scenario.rs` runs the whole MVP workflow through the
+same jobs the UI uses.
+
+## Manual smoke test
+
+The UI itself is not covered by automated tests. Before a release, run
+through this list in a real desktop session, inside a scratch folder
+(for example `~/ferrofiles-test` with a few files, a subfolder and a
+hidden file):
+
+1. **Browse:** open folders with double-click and Enter. Use the breadcrumbs,
+   the pencil (type `~` and a path, then Enter, or Esc to cancel), Back/Forward
+   and the mouse side buttons.
+2. **Panes:** click and Tab switch the active pane. The toolbar and shortcuts
+   act only on the highlighted pane.
+3. **Sort and select:** click column headers (the arrow flips). Ctrl/Shift
+   select several items; the status bar shows the count and size. The eye
+   toggle shows hidden files and keeps the selection.
+4. **New folder / rename:** F7 and F2. A name with `/` is refused in the
+   dialog; an existing name is refused with a message and nothing changes.
+5. **Copy / move:** with two different folders, F5 and F6 show source and
+   destination before starting. Repeating a copy reports "already exists" and
+   changes nothing.
+6. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
+   percent and bytes; Cancel or Esc leaves nothing partial in the destination.
+7. **Trash:** Delete asks first, then the items appear in the desktop's trash
+   (Dolphin/Nautilus `trash:/`) with their original location and can be
+   restored. Repeat on a USB stick: it should use the stick's
+   `.Trash-<uid>` folder, or report that no trash is available there.
+8. **Errors:** open a folder without permission (for example `/root`); an
+   error appears and the pane stays usable.
+9. **Open file:** Enter on a file opens it in its default application.
