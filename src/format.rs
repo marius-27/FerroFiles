@@ -1,6 +1,7 @@
 //! Human-readable formatting shared by the UI.
 
 use crate::operations::{JobReport, Outcome, Progress};
+use crate::search::{MAX_RESULTS, SearchSummary};
 
 /// Formats a byte count with binary units: `512 B`, `12.4 KiB`, `2.1 GiB`.
 pub fn format_size(bytes: u64) -> String {
@@ -59,6 +60,31 @@ pub fn progress_text(verb: &str, progress: &Progress) -> (String, String) {
     }
 }
 
+/// One-line result of a finished search, e.g.
+/// `12 found in 340 folders · 2 could not be read`.
+pub fn search_status(summary: &SearchSummary) -> String {
+    let found = match summary.matches {
+        1 => "1 match".to_owned(),
+        n => format!("{n} matches"),
+    };
+    let folders = match summary.folders_searched {
+        1 => "1 folder".to_owned(),
+        n => format!("{n} folders"),
+    };
+    let mut text = if summary.cancelled {
+        format!("Stopped: {found} so far")
+    } else {
+        format!("{found} in {folders}")
+    };
+    if summary.truncated {
+        text.push_str(&format!(" · showing the first {MAX_RESULTS}"));
+    }
+    if summary.error_count > 0 {
+        text.push_str(&format!(" · {} could not be read", summary.error_count));
+    }
+    text
+}
+
 /// Message for a finished job that did not fully succeed, e.g.
 /// `Copied 2 of 3 items. “a.txt”: … already exists`. `None` on success.
 /// `done_verb` is the past tense shown to the user ("Copied", "Moved").
@@ -99,9 +125,12 @@ pub fn job_problem_summary(done_verb: &str, report: &JobReport) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::{format_size, job_problem_summary, progress_text, selection_summary};
+    use super::{
+        format_size, job_problem_summary, progress_text, search_status, selection_summary,
+    };
     use crate::fs::FsError;
     use crate::operations::{JobReport, Outcome, Progress};
+    use crate::search::SearchSummary;
 
     #[test]
     fn small_sizes_are_in_bytes() {
@@ -221,5 +250,39 @@ mod tests {
             progress_text("Move", &progress),
             ("Move".to_owned(), "Preparing — project".to_owned())
         );
+    }
+
+    #[test]
+    fn search_status_reports_counts_and_problems() {
+        let mut summary = SearchSummary {
+            matches: 1,
+            folders_searched: 1,
+            ..SearchSummary::default()
+        };
+        assert_eq!(search_status(&summary), "1 match in 1 folder");
+        summary.matches = 12;
+        summary.folders_searched = 340;
+        summary.error_count = 2;
+        assert_eq!(
+            search_status(&summary),
+            "12 matches in 340 folders · 2 could not be read"
+        );
+        summary.error_count = 0;
+        summary.truncated = true;
+        summary.matches = 10_000;
+        assert_eq!(
+            search_status(&summary),
+            "10000 matches in 340 folders · showing the first 10000"
+        );
+    }
+
+    #[test]
+    fn search_status_when_stopped() {
+        let summary = SearchSummary {
+            matches: 3,
+            cancelled: true,
+            ..SearchSummary::default()
+        };
+        assert_eq!(search_status(&summary), "Stopped: 3 matches so far");
     }
 }

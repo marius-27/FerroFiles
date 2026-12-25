@@ -14,8 +14,11 @@ pub enum Command {
     Move,
     NewFolder,
     Trash,
-    /// Cancels the running operation, otherwise clears the selection.
+    /// Cancels the running operation, stops or closes search results,
+    /// otherwise clears the selection.
     Cancel,
+    /// Moves focus to the search field.
+    Find,
 }
 
 /// GTK accelerator strings and their commands. Enter (open) is handled by
@@ -34,6 +37,7 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("Delete", Command::Trash),
     ("KP_Delete", Command::Trash),
     ("Escape", Command::Cancel),
+    ("<Control>f", Command::Find),
 ];
 
 /// The first key for `command`, for tooltips, e.g. "F5".
@@ -44,6 +48,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Alt>Left" => "Alt+Left",
         "<Alt>Right" => "Alt+Right",
         "<Control>r" => "Ctrl+R",
+        "<Control>f" => "Ctrl+F",
         "Escape" => "Esc",
         other => other,
     })

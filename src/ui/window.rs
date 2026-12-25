@@ -239,10 +239,12 @@ pub fn build(app: &gtk::Application) {
         .build();
 
     let nav = NavButtons::new();
-    window.set_titlebar(Some(&header_bar(&nav)));
+    let (header, search) = header_bar(&nav);
+    window.set_titlebar(Some(&header));
     let (view, panes) = dual_pane_view(nav);
     window.set_child(Some(&view));
-    install_shortcuts(&window, &panes);
+    connect_search(&search, &panes);
+    install_shortcuts(&window, &panes, &search);
     window.present();
 }
 
@@ -260,7 +262,11 @@ fn typing(window: &gtk::Window) -> bool {
 
 /// Window-wide shortcuts, handled before the focused widget sees the key
 /// (so Tab switches panes) except while typing in a text field.
-fn install_shortcuts(window: &gtk::ApplicationWindow, panes: &Rc<Panes>) {
+fn install_shortcuts(
+    window: &gtk::ApplicationWindow,
+    panes: &Rc<Panes>,
+    search: &gtk::SearchEntry,
+) {
     let controller = gtk::ShortcutController::new();
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     for &(accel, command) in shortcuts::SHORTCUTS {
@@ -269,7 +275,12 @@ fn install_shortcuts(window: &gtk::ApplicationWindow, panes: &Rc<Panes>) {
         };
         let weak = Rc::downgrade(panes);
         let window = window.clone();
+        let search = search.clone();
         let action = gtk::CallbackAction::new(move |_, _| match weak.upgrade() {
+            Some(_) if command == Command::Find && !typing(window.upcast_ref()) => {
+                search.grab_focus();
+                glib::Propagation::Stop
+            }
             Some(panes) if !typing(window.upcast_ref()) => run_command(&panes, command),
             _ => glib::Propagation::Proceed,
         });
@@ -287,14 +298,22 @@ fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
             return glib::Propagation::Stop;
         }
         Command::Cancel => {
+            let pane = panes.active_pane();
             if let Some(job) = panes.job.borrow().as_ref() {
                 job.cancel();
                 panes.progress.cancelling();
+            } else if pane.searching() {
+                // First Esc stops a running search, the next closes it.
+                if !pane.stop_search() {
+                    pane.close_search();
+                }
             } else {
                 panes.active_pane().selection().unselect_all();
             }
             return glib::Propagation::Stop;
         }
+        // Handled in install_shortcuts, where the search field is known.
+        Command::Find => return glib::Propagation::Proceed,
         Command::Parent => &panes.nav.up,
         Command::Back => &panes.nav.back,
         Command::Forward => &panes.nav.forward,
@@ -487,7 +506,27 @@ fn refresh_if_active(panes: &std::rc::Weak<Panes>, index: usize) {
     }
 }
 
-fn header_bar(nav: &NavButtons) -> gtk::HeaderBar {
+/// Enter in the search field searches below the active pane's folder;
+/// Esc there clears it and closes the results.
+fn connect_search(search: &gtk::SearchEntry, panes: &Rc<Panes>) {
+    let weak = Rc::downgrade(panes);
+    search.connect_activate(move |entry| {
+        if let Some(panes) = weak.upgrade() {
+            panes.active_pane().search(&entry.text());
+        }
+    });
+    let weak = Rc::downgrade(panes);
+    search.connect_stop_search(move |entry| {
+        entry.set_text("");
+        if let Some(panes) = weak.upgrade() {
+            let pane = panes.active_pane();
+            pane.close_search();
+            pane.focus_list();
+        }
+    });
+}
+
+fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry) {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ff-header");
 
@@ -509,12 +548,12 @@ fn header_bar(nav: &NavButtons) -> gtk::HeaderBar {
     header.pack_start(&nav.widget());
 
     let search = gtk::SearchEntry::builder()
-        .placeholder_text("Search files and folders…")
+        .placeholder_text("Search in this folder and below… (Ctrl+F)")
+        .tooltip_text("Type a name or part of it, then Enter. Wildcards: *.rs, photo-??.jpg")
         .hexpand(true)
-        .sensitive(false)
         .build();
     search.add_css_class("ff-search");
     header.set_title_widget(Some(&search));
 
-    header
+    (header, search)
 }

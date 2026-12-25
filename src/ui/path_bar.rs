@@ -79,9 +79,16 @@ impl PathBar {
             .hexpand(true)
             .child(&crumbs_box)
             .build();
-        scroller
-            .hadjustment()
-            .connect_changed(|adj| adj.set_value(adj.upper() - adj.page_size()));
+        // `changed` fires during layout, when a new value would only show
+        // at the next layout; scroll right after this one instead.
+        scroller.hadjustment().connect_changed(|adj| {
+            let adj = adj.downgrade();
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(adj) = adj.upgrade() {
+                    adj.set_value(adj.upper() - adj.page_size());
+                }
+            });
+        });
 
         let entry = gtk::Entry::builder()
             .hexpand(true)
