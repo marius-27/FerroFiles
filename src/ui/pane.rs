@@ -530,6 +530,8 @@ impl FilePane {
             FsError::Io { .. }
             | FsError::AlreadyExists { .. }
             | FsError::Unsupported { .. }
+            | FsError::SameLocation { .. }
+            | FsError::DestinationInsideSource { .. }
             | FsError::InvalidName { .. } => "Cannot open folder",
         };
         self.inner.error_title.set_text(title);
