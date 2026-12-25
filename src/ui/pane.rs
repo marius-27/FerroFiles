@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ferrofiles::fs::list_dir;
+use ferrofiles::fs::{FsError, list_dir};
 use ferrofiles::model::FileEntry;
 use gtk::gio;
 use gtk::prelude::*;
@@ -15,6 +15,12 @@ pub struct FilePane {
     root: gtk::Box,
     path_bar: PathBar,
     store: gio::ListStore,
+    /// Pages: "list", "empty", "error", "loading".
+    stack: gtk::Stack,
+    error_title: gtk::Label,
+    error_detail: gtk::Label,
+    /// Shown under the list when some entries could not be read.
+    warning: gtk::Label,
 }
 
 impl FilePane {
@@ -31,17 +37,42 @@ impl FilePane {
         selection.set_can_unselect(true);
         let column_view = file_columns(&selection);
 
-        let content = gtk::ScrolledWindow::builder()
+        let list = gtk::ScrolledWindow::builder()
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&column_view)
             .build();
-        root.append(&content);
+
+        let (empty, _, _) = status_page("folder-open-symbolic", "This folder is empty");
+        let (error, error_title, error_detail) = status_page("dialog-error-symbolic", "");
+        error.add_css_class("ff-error");
+        // Loading is synchronous for now; this page becomes visible once
+        // directories are read in the background.
+        let (loading, _, _) = status_page("content-loading-symbolic", "Loading…");
+
+        let stack = gtk::Stack::builder().vexpand(true).build();
+        stack.add_named(&list, Some("list"));
+        stack.add_named(&empty, Some("empty"));
+        stack.add_named(&error, Some("error"));
+        stack.add_named(&loading, Some("loading"));
+        root.append(&stack);
+
+        let warning = gtk::Label::builder()
+            .xalign(0.0)
+            .visible(false)
+            .wrap(true)
+            .build();
+        warning.add_css_class("ff-warning");
+        root.append(&warning);
 
         let pane = Self {
             root,
             path_bar,
             store,
+            stack,
+            error_title,
+            error_detail,
+            warning,
         };
         pane.show_dir(dir);
         pane
@@ -61,9 +92,29 @@ impl FilePane {
 
     fn show_dir(&self, dir: &Path) {
         self.path_bar.set_path(dir);
+        self.stack.set_visible_child_name("loading");
+        self.warning.set_visible(false);
 
-        // Errors get their own view in the next step; for now the list stays empty.
-        let mut entries = list_dir(dir).map(|l| l.entries).unwrap_or_default();
+        let listing = match list_dir(dir) {
+            Ok(listing) => listing,
+            Err(err) => {
+                self.store.remove_all();
+                self.show_error(&err);
+                return;
+            }
+        };
+
+        if !listing.errors.is_empty() {
+            let count = listing.errors.len();
+            let noun = if count == 1 { "item" } else { "items" };
+            self.warning
+                .set_text(&format!("{count} {noun} could not be read"));
+            let details: Vec<String> = listing.errors.iter().map(ToString::to_string).collect();
+            self.warning.set_tooltip_text(Some(&details.join("\n")));
+            self.warning.set_visible(true);
+        }
+
+        let mut entries = listing.entries;
         // Hidden files get a toggle later; until then they are not shown.
         entries.retain(|entry| !entry.hidden);
         // Simple default order until configurable sorting exists:
@@ -78,7 +129,45 @@ impl FilePane {
 
         let objects: Vec<FileObject> = entries.into_iter().map(FileObject::new).collect();
         self.store.splice(0, self.store.n_items(), &objects);
+        self.stack
+            .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
     }
+
+    fn show_error(&self, err: &FsError) {
+        let title = match err {
+            FsError::NotFound { .. } => "Folder not found",
+            FsError::PermissionDenied { .. } => "Access denied",
+            FsError::NotADirectory { .. } => "Not a folder",
+            FsError::Io { .. } => "Cannot open folder",
+        };
+        self.error_title.set_text(title);
+        self.error_detail.set_text(&err.to_string());
+        self.error_detail.set_visible(true);
+        self.stack.set_visible_child_name("error");
+    }
+}
+
+/// Centered icon, title and optional detail line.
+fn status_page(icon: &str, title: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    page.set_valign(gtk::Align::Center);
+    page.set_halign(gtk::Align::Center);
+    page.add_css_class("ff-status-page");
+
+    let image = gtk::Image::from_icon_name(icon);
+    image.set_pixel_size(48);
+    let title = gtk::Label::new(Some(title));
+    title.add_css_class("ff-status-title");
+    let detail = gtk::Label::builder()
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .visible(false)
+        .build();
+
+    page.append(&image);
+    page.append(&title);
+    page.append(&detail);
+    (page, title, detail)
 }
 
 fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {

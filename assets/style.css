@@ -128,3 +128,24 @@ window {
 .ff-cell {
   color: alpha(@ff_text, 0.85);
 }
+
+/* Pane states */
+
+.ff-status-page {
+  color: @ff_muted;
+}
+
+.ff-status-title {
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.ff-error image {
+  color: #e5534b;
+}
+
+.ff-warning {
+  color: #d4a72c;
+  padding: 6px 14px;
+  border-top: 1px solid @ff_border;
+}
