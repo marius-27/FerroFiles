@@ -12,6 +12,8 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
 - Long copies and moves show progress and can be cancelled.
+- Recursive search by name below the current folder (`*` and `?` wildcards),
+  with results as they are found. Activating a result opens its folder.
 
 ## Keyboard shortcuts
 
@@ -30,7 +32,8 @@ field, such as the path field, are left to the field.
 | F6 | Move to the other pane |
 | F7 | New folder |
 | Delete | Move to the trash (with confirmation) |
-| Esc | Cancel the running operation, otherwise clear the selection |
+| Ctrl+F | Search (type, then Enter) |
+| Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |
 
 Mouse back/forward side buttons also work in each pane.
 
@@ -48,7 +51,8 @@ Mouse back/forward side buttons also work in each pane.
 
 ## Known limitations (0.1.0)
 
-- **Search** is not implemented yet; the search field is disabled.
+- **Search** matches names only, not file contents. It does not follow
+  symbolic links, skips `/proc` and `/sys`, and stops at 10,000 results.
 - **Conflicts** are never resolved automatically: an item whose name exists at
   the destination is skipped and reported. There is no overwrite, rename or
   merge option yet.
@@ -132,3 +136,6 @@ hidden file):
 8. **Errors:** open a folder without permission (for example `/root`); an
    error appears and the pane stays usable.
 9. **Open file:** Enter on a file opens it in its default application.
+10. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
+    search runs, and Stop or Esc ends it. Activating a result shows it selected
+    in its folder. While results are shown, Copy/Move/Rename/Trash are disabled.
