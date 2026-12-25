@@ -386,6 +386,11 @@ impl FilePane {
             Ok(listing) => {
                 self.inner.state.borrow_mut().complete(dir.clone(), kind);
                 self.inner.path_bar.set_path(&dir);
+                // A folder loaded: leave the error page if it was showing
+                // (rebuild keeps that page only while nothing loaded).
+                if self.inner.stack.visible_child_name().as_deref() == Some("error") {
+                    self.inner.stack.set_visible_child_name("list");
+                }
                 self.show_listing(listing);
             }
             Err(err) => {
