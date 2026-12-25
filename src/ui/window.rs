@@ -34,6 +34,8 @@ impl Panes {
         let pane = self.active_pane();
         let dir = pane.dir();
 
+        self.nav.back.set_sensitive(pane.can_go_back());
+        self.nav.forward.set_sensitive(pane.can_go_forward());
         self.nav.up.set_sensitive(pane.parent().is_some());
         self.nav.refresh.set_sensitive(dir.is_some());
 
@@ -61,17 +63,13 @@ impl NavButtons {
             button.add_css_class("ff-nav-button");
             button
         };
-        let nav = Self {
+        Self {
             back: button("go-previous-symbolic", "Back"),
             forward: button("go-next-symbolic", "Forward"),
             up: button("go-up-symbolic", "Parent folder"),
             home: button("go-home-symbolic", "Home folder"),
             refresh: button("view-refresh-symbolic", "Refresh"),
-        };
-        // History arrives in the next step.
-        nav.back.set_sensitive(false);
-        nav.forward.set_sensitive(false);
-        nav
+        }
     }
 
     fn widget(&self) -> gtk::Box {
@@ -161,7 +159,9 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
 
     // Toolbar buttons act on whichever pane is active.
     for (button, action) in [
-        (&panes.nav.up, FilePane::go_up as fn(&FilePane)),
+        (&panes.nav.back, FilePane::go_back as fn(&FilePane)),
+        (&panes.nav.forward, FilePane::go_forward),
+        (&panes.nav.up, FilePane::go_up),
         (&panes.nav.home, FilePane::go_home),
         (&panes.nav.refresh, FilePane::reload),
     ] {
@@ -184,6 +184,19 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
             }
         });
         pane.widget().add_controller(click);
+
+        // Mouse side buttons: back (8) and forward (9) in this pane.
+        let side = gtk::GestureClick::builder().button(0).build();
+        let weak = pane.downgrade();
+        side.connect_pressed(move |gesture, _, _, _| {
+            let Some(pane) = weak.upgrade() else { return };
+            match gesture.current_button() {
+                8 => pane.go_back(),
+                9 => pane.go_forward(),
+                _ => {}
+            }
+        });
+        pane.widget().add_controller(side);
 
         let focus = gtk::EventControllerFocus::new();
         let weak = Rc::downgrade(&panes);

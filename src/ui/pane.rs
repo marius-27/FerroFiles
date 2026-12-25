@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
-use ferrofiles::model::{FileEntry, PaneState};
+use ferrofiles::model::{FileEntry, NavKind, PaneState};
 use gtk::gio;
 use gtk::prelude::*;
 
@@ -18,6 +18,15 @@ use super::path_bar::PathBar;
 #[derive(Clone)]
 pub struct FilePane {
     inner: Rc<Inner>,
+}
+
+/// Non-owning handle to a pane, for callbacks owned by the pane's own widgets.
+pub struct WeakPane(std::rc::Weak<Inner>);
+
+impl WeakPane {
+    pub fn upgrade(&self) -> Option<FilePane> {
+        self.0.upgrade().map(|inner| FilePane { inner })
+    }
 }
 
 struct Inner {
@@ -123,6 +132,10 @@ impl FilePane {
         &self.inner.root
     }
 
+    pub fn downgrade(&self) -> WeakPane {
+        WeakPane(Rc::downgrade(&self.inner))
+    }
+
     /// The folder shown, once one has been opened successfully.
     pub fn dir(&self) -> Option<PathBuf> {
         self.inner.state.borrow().current().map(Path::to_path_buf)
@@ -130,6 +143,14 @@ impl FilePane {
 
     pub fn parent(&self) -> Option<PathBuf> {
         self.inner.state.borrow().parent()
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.inner.state.borrow().back_target().is_some()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.inner.state.borrow().forward_target().is_some()
     }
 
     pub fn selection(&self) -> &gtk::MultiSelection {
@@ -171,6 +192,30 @@ impl FilePane {
         }
     }
 
+    pub fn go_back(&self) {
+        let target = self
+            .inner
+            .state
+            .borrow()
+            .back_target()
+            .map(Path::to_path_buf);
+        if let Some(target) = target {
+            self.open(target, NavKind::Back);
+        }
+    }
+
+    pub fn go_forward(&self) {
+        let target = self
+            .inner
+            .state
+            .borrow()
+            .forward_target()
+            .map(Path::to_path_buf);
+        if let Some(target) = target {
+            self.open(target, NavKind::Forward);
+        }
+    }
+
     pub fn go_up(&self) {
         if let Some(parent) = self.parent() {
             self.navigate(parent);
@@ -183,21 +228,26 @@ impl FilePane {
 
     pub fn reload(&self) {
         if let Some(dir) = self.dir() {
-            self.navigate(dir);
+            self.open(dir, NavKind::Reload);
         }
     }
 
-    /// Opens `dir` in this pane. If it cannot be read, the pane keeps showing
+    /// Opens `dir` in this pane as a new history entry. If it cannot be read, the pane keeps showing
     /// the previous folder and reports the error, unless there is nothing
     /// valid to keep (first load, or the current folder itself failed).
     pub fn navigate(&self, dir: PathBuf) {
+        self.open(dir, NavKind::Visit);
+    }
+
+    fn open(&self, dir: PathBuf, kind: NavKind) {
         match list_dir(&dir) {
             Ok(listing) => {
-                self.inner.state.borrow_mut().complete(dir.clone());
+                self.inner.state.borrow_mut().complete(dir.clone(), kind);
                 self.inner.path_bar.set_path(&dir);
                 self.show_listing(listing);
             }
             Err(err) => {
+                self.inner.state.borrow_mut().fail(&dir, kind);
                 let current = self.dir();
                 if current.is_some() && current.as_ref() != Some(&dir) {
                     self.show_message(&format!("Cannot open folder: {err}"), true);

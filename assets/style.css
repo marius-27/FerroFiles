@@ -43,6 +43,10 @@ headerbar .ff-brand > label {
   min-height: 28px;
 }
 
+.ff-nav-button:disabled {
+  opacity: 0.35;
+}
+
 .ff-search > image:first-child {
   margin-right: 8px;
 }
