@@ -1,0 +1,85 @@
+//! Keyboard shortcuts: which key runs which command.
+
+/// What a shortcut does. Most commands press the matching toolbar or
+/// action button, so they follow the same rules as the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    SwitchPane,
+    Parent,
+    Back,
+    Forward,
+    Refresh,
+    Rename,
+    Copy,
+    Move,
+    NewFolder,
+    Trash,
+    /// Cancels the running operation, otherwise clears the selection.
+    Cancel,
+}
+
+/// GTK accelerator strings and their commands. Enter (open) is handled by
+/// the file list itself.
+pub const SHORTCUTS: &[(&str, Command)] = &[
+    ("Tab", Command::SwitchPane),
+    ("<Shift>ISO_Left_Tab", Command::SwitchPane),
+    ("<Alt>Up", Command::Parent),
+    ("<Alt>Left", Command::Back),
+    ("<Alt>Right", Command::Forward),
+    ("<Control>r", Command::Refresh),
+    ("F2", Command::Rename),
+    ("F5", Command::Copy),
+    ("F6", Command::Move),
+    ("F7", Command::NewFolder),
+    ("Delete", Command::Trash),
+    ("KP_Delete", Command::Trash),
+    ("Escape", Command::Cancel),
+];
+
+/// The first key for `command`, for tooltips, e.g. "F5".
+pub fn key_label(command: Command) -> Option<&'static str> {
+    let (accel, _) = SHORTCUTS.iter().find(|(_, c)| *c == command)?;
+    Some(match *accel {
+        "<Alt>Up" => "Alt+Up",
+        "<Alt>Left" => "Alt+Left",
+        "<Alt>Right" => "Alt+Right",
+        "<Control>r" => "Ctrl+R",
+        "Escape" => "Esc",
+        other => other,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, SHORTCUTS, key_label};
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_key_is_bound_once() {
+        let mut seen = HashSet::new();
+        for (accel, _) in SHORTCUTS {
+            assert!(seen.insert(accel.to_lowercase()), "{accel} bound twice");
+        }
+    }
+
+    #[test]
+    fn roadmap_keys_are_bound() {
+        let bound = |key: &str| SHORTCUTS.iter().find(|(a, _)| *a == key).map(|(_, c)| *c);
+        assert_eq!(bound("Tab"), Some(Command::SwitchPane));
+        assert_eq!(bound("<Alt>Up"), Some(Command::Parent));
+        assert_eq!(bound("F2"), Some(Command::Rename));
+        assert_eq!(bound("F5"), Some(Command::Copy));
+        assert_eq!(bound("F6"), Some(Command::Move));
+        assert_eq!(bound("F7"), Some(Command::NewFolder));
+        assert_eq!(bound("Delete"), Some(Command::Trash));
+        assert_eq!(bound("Escape"), Some(Command::Cancel));
+        assert_eq!(bound("<Control>r"), Some(Command::Refresh));
+    }
+
+    #[test]
+    fn key_labels_are_readable() {
+        assert_eq!(key_label(Command::Copy), Some("F5"));
+        assert_eq!(key_label(Command::Refresh), Some("Ctrl+R"));
+        assert_eq!(key_label(Command::Parent), Some("Alt+Up"));
+    }
+}
