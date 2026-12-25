@@ -2,9 +2,8 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
-> Status: MVP in progress. Browsing, sorting, create/rename, copy/move
-> with progress and cancel, and the trash work; search is not implemented
-> yet.
+> Status: version 0.1.0, the first MVP. Read the known limitations below
+> before using it on important data.
 
 ## Features
 
@@ -46,6 +45,29 @@ Mouse back/forward side buttons also work in each pane.
   itself is refused.
 - The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
   trash, the operation fails and the files stay where they are.
+
+## Known limitations (0.1.0)
+
+- **Search** is not implemented yet; the search field is disabled.
+- **Conflicts** are never resolved automatically: an item whose name exists at
+  the destination is skipped and reported. There is no overwrite, rename or
+  merge option yet.
+- **No permanent delete and no undo.** Restore trashed items from the
+  desktop's trash.
+- **Copies keep** file contents, permissions and modification time (folders
+  keep permissions). They do **not** keep ownership, extended attributes or
+  ACLs. Hard links become separate files. Sockets, pipes and device files are
+  not copied.
+- **Moves between disks** check that every copied file has the expected size
+  before removing the source. They do not compare contents byte by byte.
+- **Trash** works only where the filesystem supports it (the home disk and
+  most removable drives). Elsewhere the operation is refused.
+- **Local files only:** no network locations (SMB, SFTP, MTP).
+- **No live updates:** folders do not refresh by themselves when files change
+  outside FerroFiles; use Ctrl+R.
+- **No clipboard, drag and drop or context menu** yet; use the buttons or F5/F6.
+- **UI testing is manual:** the automated tests cover the logic, not the
+  interface (see the manual smoke test).
 
 ## Requirements
 
