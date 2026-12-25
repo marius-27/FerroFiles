@@ -18,9 +18,25 @@ pub fn format_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Status line for a pane: `12 items`, or `3 of 12 selected (4.5 KiB)`
+/// when something is selected. `bytes` counts only entries with a known size.
+pub fn selection_summary(selected: u32, total: u32, bytes: u64) -> String {
+    if selected == 0 {
+        return match total {
+            1 => "1 item".into(),
+            n => format!("{n} items"),
+        };
+    }
+    if bytes == 0 {
+        format!("{selected} of {total} selected")
+    } else {
+        format!("{selected} of {total} selected ({})", format_size(bytes))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::format_size;
+    use super::{format_size, selection_summary};
 
     #[test]
     fn small_sizes_are_in_bytes() {
@@ -40,5 +56,18 @@ mod tests {
     fn never_prints_1024_of_a_unit() {
         assert_eq!(format_size(1024 * 1024 - 1), "1.0 MiB");
         assert_eq!(format_size(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn summary_without_selection_counts_items() {
+        assert_eq!(selection_summary(0, 0, 0), "0 items");
+        assert_eq!(selection_summary(0, 1, 0), "1 item");
+        assert_eq!(selection_summary(0, 10, 0), "10 items");
+    }
+
+    #[test]
+    fn summary_with_selection_adds_known_size() {
+        assert_eq!(selection_summary(2, 10, 0), "2 of 10 selected");
+        assert_eq!(selection_summary(3, 10, 1536), "3 of 10 selected (1.5 KiB)");
     }
 }

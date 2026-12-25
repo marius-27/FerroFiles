@@ -149,3 +149,21 @@ window {
   padding: 6px 14px;
   border-top: 1px solid @ff_border;
 }
+
+/* Status bar */
+
+.ff-status-bar {
+  border-top: 1px solid @ff_border;
+  padding: 8px 16px;
+  color: alpha(@ff_text, 0.85);
+}
+
+.ff-status-bar image {
+  color: @ff_muted;
+}
+
+/* The inactive pane keeps its selection, but muted. */
+.ff-pane:not(.active) .ff-file-list > listview > row:selected {
+  background-color: alpha(@ff_accent, 0.22);
+  color: @ff_text;
+}

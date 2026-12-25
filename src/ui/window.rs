@@ -1,15 +1,18 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gtk::glib;
+use ferrofiles::format::format_size;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 
 use super::pane::FilePane;
 
-/// The two panes and which one is active (the source of operations).
+/// The two panes and which one is active. The active pane is the source
+/// of operations; the other one is the destination.
 struct Panes {
     panes: [FilePane; 2],
     active: Cell<usize>,
+    status: StatusBar,
 }
 
 impl Panes {
@@ -18,6 +21,55 @@ impl Panes {
         for (i, pane) in self.panes.iter().enumerate() {
             pane.set_active(i == index);
         }
+        self.update_status();
+    }
+
+    fn update_status(&self) {
+        let pane = &self.panes[self.active.get()];
+        self.status.summary.set_text(&pane.summary());
+        self.status.space.set_text(&free_space_label(&pane.dir()));
+    }
+}
+
+/// Bottom bar: selection of the active pane and free space on its disk.
+struct StatusBar {
+    root: gtk::Box,
+    summary: gtk::Label,
+    space: gtk::Label,
+}
+
+impl StatusBar {
+    fn new() -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        root.add_css_class("ff-status-bar");
+
+        let summary = gtk::Label::builder().xalign(0.0).hexpand(true).build();
+        let space = gtk::Label::new(None);
+        root.append(&summary);
+        root.append(&gtk::Image::from_icon_name("drive-harddisk-symbolic"));
+        root.append(&space);
+
+        Self {
+            root,
+            summary,
+            space,
+        }
+    }
+}
+
+/// "418.7 GiB free of 931.5 GiB", or empty when the filesystem does not say.
+fn free_space_label(dir: &std::path::Path) -> String {
+    let info = gio::File::for_path(dir).query_filesystem_info(
+        "filesystem::free,filesystem::size",
+        None::<&gio::Cancellable>,
+    );
+    match info {
+        Ok(info) if info.has_attribute("filesystem::size") => format!(
+            "{} free of {}",
+            format_size(info.attribute_uint64("filesystem::free")),
+            format_size(info.attribute_uint64("filesystem::size"))
+        ),
+        _ => String::new(),
     }
 }
 
@@ -35,7 +87,7 @@ pub fn build(app: &gtk::Application) {
     window.present();
 }
 
-fn dual_pane_view() -> gtk::Paned {
+fn dual_pane_view() -> gtk::Box {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
@@ -44,6 +96,7 @@ fn dual_pane_view() -> gtk::Paned {
     let panes = Rc::new(Panes {
         panes: [FilePane::new(&home), FilePane::new(&right_dir)],
         active: Cell::new(0),
+        status: StatusBar::new(),
     });
 
     for (index, pane) in panes.panes.iter().enumerate() {
@@ -66,6 +119,14 @@ fn dual_pane_view() -> gtk::Paned {
             }
         });
         pane.widget().add_controller(focus);
+
+        // Keep the status bar in sync with the active pane's selection and contents.
+        let weak = Rc::downgrade(&panes);
+        pane.selection()
+            .connect_selection_changed(move |_, _, _| refresh_if_active(&weak, index));
+        let weak = Rc::downgrade(&panes);
+        pane.selection()
+            .connect_items_changed(move |_, _, _, _| refresh_if_active(&weak, index));
     }
     panes.activate(0);
 
@@ -91,13 +152,25 @@ fn dual_pane_view() -> gtk::Paned {
         glib::ControlFlow::Break
     });
 
+    let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    view.append(&paned);
+    view.append(&panes.status.root);
+
     // The panes live as long as the widget tree that shows them.
     let keep_alive = panes.clone();
-    paned.connect_destroy(move |_| {
+    view.connect_destroy(move |_| {
         let _ = &keep_alive;
     });
 
-    paned
+    view
+}
+
+fn refresh_if_active(panes: &std::rc::Weak<Panes>, index: usize) {
+    if let Some(panes) = panes.upgrade()
+        && panes.active.get() == index
+    {
+        panes.update_status();
+    }
 }
 
 fn header_bar() -> gtk::HeaderBar {

@@ -1,5 +1,7 @@
-use std::path::Path;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
+use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{FsError, list_dir};
 use ferrofiles::model::FileEntry;
 use gtk::gio;
@@ -15,6 +17,9 @@ pub struct FilePane {
     root: gtk::Box,
     path_bar: PathBar,
     store: gio::ListStore,
+    /// Selection belongs to the pane: each pane has its own.
+    selection: gtk::MultiSelection,
+    dir: RefCell<PathBuf>,
     /// Pages: "list", "empty", "error", "loading".
     stack: gtk::Stack,
     error_title: gtk::Label,
@@ -32,9 +37,8 @@ impl FilePane {
         root.append(path_bar.widget());
 
         let store = gio::ListStore::new::<FileObject>();
-        let selection = gtk::SingleSelection::new(Some(store.clone()));
-        selection.set_autoselect(false);
-        selection.set_can_unselect(true);
+        // Click selects one entry, Ctrl+click toggles, Shift+click selects a range.
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
         let column_view = file_columns(&selection);
 
         let list = gtk::ScrolledWindow::builder()
@@ -69,6 +73,8 @@ impl FilePane {
             root,
             path_bar,
             store,
+            selection,
+            dir: RefCell::new(PathBuf::new()),
             stack,
             error_title,
             error_detail,
@@ -82,6 +88,31 @@ impl FilePane {
         &self.root
     }
 
+    pub fn dir(&self) -> PathBuf {
+        self.dir.borrow().clone()
+    }
+
+    pub fn selection(&self) -> &gtk::MultiSelection {
+        &self.selection
+    }
+
+    /// "N items" or "X of N selected (size)" for the status bar.
+    pub fn summary(&self) -> String {
+        let total = self.store.n_items();
+        let mut selected = 0;
+        let mut bytes = 0u64;
+        for position in 0..total {
+            if !self.selection.is_selected(position) {
+                continue;
+            }
+            selected += 1;
+            if let Some(object) = self.store.item(position).and_downcast::<FileObject>() {
+                bytes = bytes.saturating_add(object.entry().size.unwrap_or(0));
+            }
+        }
+        selection_summary(selected, total, bytes)
+    }
+
     pub fn set_active(&self, active: bool) {
         if active {
             self.root.add_css_class("active");
@@ -92,6 +123,7 @@ impl FilePane {
 
     fn show_dir(&self, dir: &Path) {
         self.path_bar.set_path(dir);
+        *self.dir.borrow_mut() = dir.to_path_buf();
         self.stack.set_visible_child_name("loading");
         self.warning.set_visible(false);
 
