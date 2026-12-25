@@ -5,7 +5,8 @@
 //! - ties are broken by name, so the order is always deterministic.
 
 use std::cmp::Ordering;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use super::FileEntry;
 
@@ -66,6 +67,19 @@ pub fn visible_entries(
         .collect();
     sort_entries(&mut visible, order);
     visible
+}
+
+/// Positions in `entries` of the paths in `selected`. Used to restore a
+/// selection after the list is rebuilt: matching by path, never by index,
+/// keeps a re-sort from moving the selection onto other files. Paths that
+/// are gone (deleted, or now hidden) are simply not selected.
+pub fn positions_of(selected: &HashSet<PathBuf>, entries: &[FileEntry]) -> Vec<u32> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| selected.contains(&entry.path))
+        .filter_map(|(index, _)| u32::try_from(index).ok())
+        .collect()
 }
 
 pub fn compare_entries(a: &FileEntry, b: &FileEntry, order: SortOrder) -> Ordering {

@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,7 +8,7 @@ use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
 use ferrofiles::model::{
     EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
-    SortKey, SortOrder, visible_entries,
+    SortKey, SortOrder, positions_of, visible_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -233,6 +234,16 @@ impl FilePane {
         self.inner.on_changed.borrow_mut().push(Box::new(callback));
     }
 
+    /// Paths of the selected entries.
+    pub fn selected_paths(&self) -> HashSet<PathBuf> {
+        let store = &self.inner.store;
+        (0..store.n_items())
+            .filter(|&position| self.inner.selection.is_selected(position))
+            .filter_map(|position| store.item(position).and_downcast::<FileObject>())
+            .map(|object| object.entry().path.clone())
+            .collect()
+    }
+
     /// "N items" or "X of N selected (size)" for the status bar.
     pub fn summary(&self) -> String {
         let store = &self.inner.store;
@@ -445,9 +456,20 @@ impl FilePane {
             self.inner.sort.get(),
         );
 
+        // Remember the selection by path; entries that still exist stay selected.
+        let selected = self.selected_paths();
+        let positions = positions_of(&selected, &visible);
+
         let objects: Vec<FileObject> = visible.into_iter().map(FileObject::new).collect();
         let store = &self.inner.store;
         store.splice(0, store.n_items(), &objects);
+
+        let wanted = gtk::Bitset::new_empty();
+        for position in positions {
+            wanted.add(position);
+        }
+        let everything = gtk::Bitset::new_range(0, store.n_items());
+        self.inner.selection.set_selection(&wanted, &everything);
 
         if objects.is_empty() {
             self.inner.empty_title.set_text(if entries.is_empty() {
