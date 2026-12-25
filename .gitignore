@@ -1,2 +1,5 @@
-/target
-/TotalCommanderLinux
+/target/
+/TotalCommanderLinux/
+.idea/
+.env
+*.log
