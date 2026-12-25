@@ -80,18 +80,36 @@ headerbar .ff-brand > label {
   background-color: @ff_bg;
   border-radius: 6px;
   margin: 10px;
-  padding: 6px 10px;
+  padding: 4px 6px;
 }
 
-.ff-crumb,
-.ff-crumb-current {
+.ff-path-bar button.ff-path-edit {
+  min-height: 0;
+  min-width: 0;
+  padding: 4px 6px;
+  color: @ff_muted;
+}
+
+.ff-path-bar button.ff-crumb,
+.ff-path-bar button.ff-crumb-current {
+  min-height: 0;
   padding: 3px 8px;
   border-radius: 6px;
 }
 
-.ff-crumb-current {
+.ff-path-bar button.ff-crumb:hover {
+  background-color: alpha(@ff_text, 0.08);
+}
+
+.ff-path-bar button.ff-crumb-current,
+.ff-path-bar button.ff-crumb-current:hover {
   background-color: alpha(@ff_accent, 0.85);
   color: white;
+}
+
+.ff-path-entry {
+  background-color: @ff_surface;
+  min-height: 28px;
 }
 
 .ff-crumb-sep {
@@ -155,7 +173,7 @@ headerbar .ff-brand > label {
   color: #e5534b;
 }
 
-.ff-warning {
+.ff-message {
   color: #d4a72c;
   padding: 6px 14px;
   border-top: 1px solid @ff_border;
@@ -177,4 +195,8 @@ headerbar .ff-brand > label {
 .ff-pane:not(.active) .ff-file-list > listview > row:selected {
   background-color: alpha(@ff_accent, 0.22);
   color: @ff_text;
+}
+
+.ff-message.error {
+  color: #e5534b;
 }

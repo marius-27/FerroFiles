@@ -1,5 +1,8 @@
+use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
+use ferrofiles::model::resolve_input;
 use gtk::prelude::*;
 
 /// One step of the breadcrumb, with the folder it stands for.
@@ -37,39 +40,128 @@ pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<Crumb> {
     result
 }
 
-/// Read-only breadcrumb showing a pane's current folder.
+type NavigateFn = Rc<dyn Fn(PathBuf)>;
+
+/// Breadcrumb of a pane's current folder. Clicking a crumb navigates to it;
+/// the pencil button switches to a text entry for typing a path.
 pub struct PathBar {
-    frame: gtk::ScrolledWindow,
     root: gtk::Box,
+    stack: gtk::Stack,
+    crumbs_box: gtk::Box,
+    entry: gtk::Entry,
+    current: Rc<RefCell<PathBuf>>,
+    on_navigate: NavigateFn,
 }
 
 impl PathBar {
-    pub fn new() -> Self {
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        root.set_margin_end(6);
+    pub fn new(on_navigate: impl Fn(PathBuf) + 'static) -> Self {
+        let on_navigate: NavigateFn = Rc::new(on_navigate);
+        let current = Rc::new(RefCell::new(PathBuf::new()));
 
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        root.add_css_class("ff-path-bar");
+
+        let edit = gtk::ToggleButton::builder()
+            .icon_name("document-edit-symbolic")
+            .tooltip_text("Type a path")
+            .build();
+        edit.add_css_class("flat");
+        edit.add_css_class("ff-path-edit");
+        root.append(&edit);
+
+        let crumbs_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        crumbs_box.set_margin_end(6);
         // Long paths scroll inside the bar instead of widening the pane;
         // the scrollbar stays hidden and the deepest folder stays in view.
-        let frame = gtk::ScrolledWindow::builder()
+        let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::External)
             .vscrollbar_policy(gtk::PolicyType::Never)
-            .child(&root)
+            .hexpand(true)
+            .child(&crumbs_box)
             .build();
-        frame.add_css_class("ff-path-bar");
-        frame
+        scroller
             .hadjustment()
             .connect_changed(|adj| adj.set_value(adj.upper() - adj.page_size()));
 
-        Self { frame, root }
+        let entry = gtk::Entry::builder()
+            .hexpand(true)
+            .placeholder_text("Type a path, e.g. ~/Documents")
+            .build();
+        entry.add_css_class("ff-path-entry");
+
+        let stack = gtk::Stack::new();
+        stack.add_named(&scroller, Some("crumbs"));
+        stack.add_named(&entry, Some("entry"));
+        root.append(&stack);
+
+        // Pencil toggles between crumbs and the entry.
+        edit.connect_toggled({
+            let stack = stack.clone();
+            let entry = entry.clone();
+            let current = current.clone();
+            move |edit| {
+                if edit.is_active() {
+                    entry.set_text(&current.borrow().to_string_lossy());
+                    stack.set_visible_child_name("entry");
+                    entry.grab_focus();
+                    entry.select_region(0, -1);
+                } else {
+                    stack.set_visible_child_name("crumbs");
+                }
+            }
+        });
+
+        // Enter navigates to the typed path.
+        entry.connect_activate({
+            let edit = edit.clone();
+            let current = current.clone();
+            let on_navigate = on_navigate.clone();
+            move |entry| {
+                let home = gtk::glib::home_dir();
+                let target = resolve_input(&entry.text(), &current.borrow(), &home);
+                edit.set_active(false);
+                if let Some(target) = target {
+                    on_navigate(target);
+                }
+            }
+        });
+
+        // Escape cancels editing.
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed({
+            let edit = edit.clone();
+            move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    edit.set_active(false);
+                    return gtk::glib::Propagation::Stop;
+                }
+                gtk::glib::Propagation::Proceed
+            }
+        });
+        entry.add_controller(keys);
+
+        Self {
+            root,
+            stack,
+            crumbs_box,
+            entry,
+            current,
+            on_navigate,
+        }
     }
 
-    pub fn widget(&self) -> &gtk::ScrolledWindow {
-        &self.frame
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
     }
 
     pub fn set_path(&self, path: &Path) {
-        while let Some(child) = self.root.first_child() {
-            self.root.remove(&child);
+        *self.current.borrow_mut() = path.to_path_buf();
+        if self.stack.visible_child_name().as_deref() == Some("entry") {
+            self.entry.set_text(&path.to_string_lossy());
+        }
+
+        while let Some(child) = self.crumbs_box.first_child() {
+            self.crumbs_box.remove(&child);
         }
 
         let home = gtk::glib::home_dir();
@@ -81,22 +173,29 @@ impl PathBar {
             if index > 0 && crumbs[index - 1].path != Path::new("/") {
                 let separator = gtk::Label::new(Some("/"));
                 separator.add_css_class("ff-crumb-sep");
-                self.root.append(&separator);
+                self.crumbs_box.append(&separator);
             }
 
-            let item = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            item.add_css_class(if index == last {
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            if index == 0 && crumb.path == home {
+                content.append(&gtk::Image::from_icon_name("user-home-symbolic"));
+            }
+            content.append(&gtk::Label::new(Some(&crumb.label)));
+
+            let button = gtk::Button::builder()
+                .child(&content)
+                .tooltip_text(crumb.path.to_string_lossy())
+                .build();
+            button.add_css_class("flat");
+            button.add_css_class(if index == last {
                 "ff-crumb-current"
             } else {
                 "ff-crumb"
             });
-            if index == 0 && crumb.path == home {
-                item.append(&gtk::Image::from_icon_name("user-home-symbolic"));
-            }
-            let label = gtk::Label::new(Some(&crumb.label));
-            item.append(&label);
-            item.set_tooltip_text(Some(&crumb.path.to_string_lossy()));
-            self.root.append(&item);
+            let target = crumb.path.clone();
+            let on_navigate = self.on_navigate.clone();
+            button.connect_clicked(move |_| on_navigate(target.clone()));
+            self.crumbs_box.append(&button);
         }
     }
 }

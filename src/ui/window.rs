@@ -12,6 +12,7 @@ use super::pane::FilePane;
 struct Panes {
     panes: [FilePane; 2],
     active: Cell<usize>,
+    nav: NavButtons,
     status: StatusBar,
 }
 
@@ -21,13 +22,70 @@ impl Panes {
         for (i, pane) in self.panes.iter().enumerate() {
             pane.set_active(i == index);
         }
-        self.update_status();
+        self.update_controls();
     }
 
-    fn update_status(&self) {
-        let pane = &self.panes[self.active.get()];
+    fn active_pane(&self) -> &FilePane {
+        &self.panes[self.active.get()]
+    }
+
+    /// Syncs toolbar buttons and status bar with the active pane.
+    fn update_controls(&self) {
+        let pane = self.active_pane();
+        let dir = pane.dir();
+
+        self.nav.up.set_sensitive(pane.parent().is_some());
+        self.nav.refresh.set_sensitive(dir.is_some());
+
         self.status.summary.set_text(&pane.summary());
-        self.status.space.set_text(&free_space_label(&pane.dir()));
+        let space = dir.as_deref().map(free_space_label).unwrap_or_default();
+        self.status.space.set_text(&space);
+    }
+}
+
+/// Navigation buttons in the header; they act on the active pane.
+#[derive(Clone)]
+struct NavButtons {
+    back: gtk::Button,
+    forward: gtk::Button,
+    up: gtk::Button,
+    home: gtk::Button,
+    refresh: gtk::Button,
+}
+
+impl NavButtons {
+    fn new() -> Self {
+        let button = |icon: &str, tooltip: &str| {
+            let button = gtk::Button::from_icon_name(icon);
+            button.set_tooltip_text(Some(tooltip));
+            button.add_css_class("ff-nav-button");
+            button
+        };
+        let nav = Self {
+            back: button("go-previous-symbolic", "Back"),
+            forward: button("go-next-symbolic", "Forward"),
+            up: button("go-up-symbolic", "Parent folder"),
+            home: button("go-home-symbolic", "Home folder"),
+            refresh: button("view-refresh-symbolic", "Refresh"),
+        };
+        // History arrives in the next step.
+        nav.back.set_sensitive(false);
+        nav.forward.set_sensitive(false);
+        nav
+    }
+
+    fn widget(&self) -> gtk::Box {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        for button in [
+            &self.back,
+            &self.forward,
+            &self.up,
+            &self.home,
+            &self.refresh,
+        ] {
+            row.append(button);
+        }
+        row
     }
 }
 
@@ -82,12 +140,13 @@ pub fn build(app: &gtk::Application) {
         .default_height(800)
         .build();
 
-    window.set_titlebar(Some(&header_bar()));
-    window.set_child(Some(&dual_pane_view()));
+    let nav = NavButtons::new();
+    window.set_titlebar(Some(&header_bar(&nav)));
+    window.set_child(Some(&dual_pane_view(nav)));
     window.present();
 }
 
-fn dual_pane_view() -> gtk::Box {
+fn dual_pane_view(nav: NavButtons) -> gtk::Box {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
@@ -96,8 +155,23 @@ fn dual_pane_view() -> gtk::Box {
     let panes = Rc::new(Panes {
         panes: [FilePane::new(&home), FilePane::new(&right_dir)],
         active: Cell::new(0),
+        nav,
         status: StatusBar::new(),
     });
+
+    // Toolbar buttons act on whichever pane is active.
+    for (button, action) in [
+        (&panes.nav.up, FilePane::go_up as fn(&FilePane)),
+        (&panes.nav.home, FilePane::go_home),
+        (&panes.nav.refresh, FilePane::reload),
+    ] {
+        let weak = Rc::downgrade(&panes);
+        button.connect_clicked(move |_| {
+            if let Some(panes) = weak.upgrade() {
+                action(panes.active_pane());
+            }
+        });
+    }
 
     for (index, pane) in panes.panes.iter().enumerate() {
         // Clicking anywhere in a pane, or moving keyboard focus into it, activates it.
@@ -127,8 +201,12 @@ fn dual_pane_view() -> gtk::Box {
         let weak = Rc::downgrade(&panes);
         pane.selection()
             .connect_items_changed(move |_, _, _, _| refresh_if_active(&weak, index));
+        let weak = Rc::downgrade(&panes);
+        pane.connect_changed(move || refresh_if_active(&weak, index));
     }
     panes.activate(0);
+    let first = panes.panes[0].clone();
+    glib::idle_add_local_once(move || first.focus_list());
 
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -169,11 +247,11 @@ fn refresh_if_active(panes: &std::rc::Weak<Panes>, index: usize) {
     if let Some(panes) = panes.upgrade()
         && panes.active.get() == index
     {
-        panes.update_status();
+        panes.update_controls();
     }
 }
 
-fn header_bar() -> gtk::HeaderBar {
+fn header_bar(nav: &NavButtons) -> gtk::HeaderBar {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ff-header");
 
@@ -183,21 +261,7 @@ fn header_bar() -> gtk::HeaderBar {
     brand.append(&gtk::Label::new(Some("FerroFiles")));
     header.pack_start(&brand);
 
-    // Navigation is wired up in feat/navigation; until then the buttons stay disabled.
-    let nav = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    for (icon, tooltip) in [
-        ("go-previous-symbolic", "Back"),
-        ("go-next-symbolic", "Forward"),
-        ("go-up-symbolic", "Parent folder"),
-        ("view-refresh-symbolic", "Refresh"),
-    ] {
-        let button = gtk::Button::from_icon_name(icon);
-        button.set_tooltip_text(Some(tooltip));
-        button.add_css_class("ff-nav-button");
-        button.set_sensitive(false);
-        nav.append(&button);
-    }
-    header.pack_start(&nav);
+    header.pack_start(&nav.widget());
 
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Search files and folders…")

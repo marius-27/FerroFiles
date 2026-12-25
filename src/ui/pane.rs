@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use ferrofiles::format::selection_summary;
-use ferrofiles::fs::{FsError, list_dir};
-use ferrofiles::model::FileEntry;
+use ferrofiles::fs::{DirListing, FsError, list_dir};
+use ferrofiles::model::{FileEntry, PaneState};
 use gtk::gio;
 use gtk::prelude::*;
 
@@ -12,29 +13,35 @@ use super::file_object::FileObject;
 use super::path_bar::PathBar;
 
 /// One file panel: breadcrumb on top, folder contents below.
-/// Each pane keeps its own folder and state.
+/// Each pane keeps its own folder, selection and navigation state.
+/// Cloning gives another handle to the same pane.
+#[derive(Clone)]
 pub struct FilePane {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
     root: gtk::Box,
     path_bar: PathBar,
     store: gio::ListStore,
     /// Selection belongs to the pane: each pane has its own.
     selection: gtk::MultiSelection,
-    dir: RefCell<PathBuf>,
+    column_view: gtk::ColumnView,
+    state: RefCell<PaneState>,
     /// Pages: "list", "empty", "error", "loading".
     stack: gtk::Stack,
     error_title: gtk::Label,
     error_detail: gtk::Label,
-    /// Shown under the list when some entries could not be read.
-    warning: gtk::Label,
+    /// Shown under the list for partial read errors and failed navigation.
+    message: gtk::Label,
+    /// Called after every navigation attempt, e.g. to refresh toolbar buttons.
+    on_changed: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
 impl FilePane {
     pub fn new(dir: &Path) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("ff-pane");
-
-        let path_bar = PathBar::new();
-        root.append(path_bar.widget());
 
         let store = gio::ListStore::new::<FileObject>();
         // Click selects one entry, Ctrl+click toggles, Shift+click selects a range.
@@ -59,54 +66,97 @@ impl FilePane {
         stack.add_named(&empty, Some("empty"));
         stack.add_named(&error, Some("error"));
         stack.add_named(&loading, Some("loading"));
-        root.append(&stack);
 
-        let warning = gtk::Label::builder()
+        let message = gtk::Label::builder()
             .xalign(0.0)
             .visible(false)
             .wrap(true)
             .build();
-        warning.add_css_class("ff-warning");
-        root.append(&warning);
+        message.add_css_class("ff-message");
+
+        // The path bar needs to call back into the pane, which does not exist
+        // yet; a weak handle filled in below breaks the reference cycle.
+        let weak_pane: Rc<RefCell<std::rc::Weak<Inner>>> = Rc::default();
+        let path_bar = PathBar::new({
+            let weak_pane = weak_pane.clone();
+            move |target| {
+                if let Some(inner) = weak_pane.borrow().upgrade() {
+                    FilePane { inner }.navigate(target);
+                }
+            }
+        });
+
+        root.append(path_bar.widget());
+        root.append(&stack);
+        root.append(&message);
 
         let pane = Self {
-            root,
-            path_bar,
-            store,
-            selection,
-            dir: RefCell::new(PathBuf::new()),
-            stack,
-            error_title,
-            error_detail,
-            warning,
+            inner: Rc::new(Inner {
+                root,
+                path_bar,
+                store,
+                selection,
+                column_view: column_view.clone(),
+                state: RefCell::new(PaneState::new()),
+                stack,
+                error_title,
+                error_detail,
+                message,
+                on_changed: RefCell::default(),
+            }),
         };
-        pane.show_dir(dir);
+        *weak_pane.borrow_mut() = Rc::downgrade(&pane.inner);
+
+        // Double-click or Enter on a row.
+        let weak = Rc::downgrade(&pane.inner);
+        column_view.connect_activate(move |_, position| {
+            if let Some(inner) = weak.upgrade() {
+                FilePane { inner }.activate(position);
+            }
+        });
+
+        pane.navigate(dir.to_path_buf());
         pane
     }
 
     pub fn widget(&self) -> &gtk::Box {
-        &self.root
+        &self.inner.root
     }
 
-    pub fn dir(&self) -> PathBuf {
-        self.dir.borrow().clone()
+    /// The folder shown, once one has been opened successfully.
+    pub fn dir(&self) -> Option<PathBuf> {
+        self.inner.state.borrow().current().map(Path::to_path_buf)
+    }
+
+    pub fn parent(&self) -> Option<PathBuf> {
+        self.inner.state.borrow().parent()
     }
 
     pub fn selection(&self) -> &gtk::MultiSelection {
-        &self.selection
+        &self.inner.selection
+    }
+
+    /// Moves keyboard focus to the file list.
+    pub fn focus_list(&self) {
+        self.inner.column_view.grab_focus();
+    }
+
+    pub fn connect_changed(&self, callback: impl Fn() + 'static) {
+        self.inner.on_changed.borrow_mut().push(Box::new(callback));
     }
 
     /// "N items" or "X of N selected (size)" for the status bar.
     pub fn summary(&self) -> String {
-        let total = self.store.n_items();
+        let store = &self.inner.store;
+        let total = store.n_items();
         let mut selected = 0;
         let mut bytes = 0u64;
         for position in 0..total {
-            if !self.selection.is_selected(position) {
+            if !self.inner.selection.is_selected(position) {
                 continue;
             }
             selected += 1;
-            if let Some(object) = self.store.item(position).and_downcast::<FileObject>() {
+            if let Some(object) = store.item(position).and_downcast::<FileObject>() {
                 bytes = bytes.saturating_add(object.entry().size.unwrap_or(0));
             }
         }
@@ -115,35 +165,74 @@ impl FilePane {
 
     pub fn set_active(&self, active: bool) {
         if active {
-            self.root.add_css_class("active");
+            self.inner.root.add_css_class("active");
         } else {
-            self.root.remove_css_class("active");
+            self.inner.root.remove_css_class("active");
         }
     }
 
-    fn show_dir(&self, dir: &Path) {
-        self.path_bar.set_path(dir);
-        *self.dir.borrow_mut() = dir.to_path_buf();
-        self.stack.set_visible_child_name("loading");
-        self.warning.set_visible(false);
+    pub fn go_up(&self) {
+        if let Some(parent) = self.parent() {
+            self.navigate(parent);
+        }
+    }
 
-        let listing = match list_dir(dir) {
-            Ok(listing) => listing,
-            Err(err) => {
-                self.store.remove_all();
-                self.show_error(&err);
-                return;
+    pub fn go_home(&self) {
+        self.navigate(gtk::glib::home_dir());
+    }
+
+    pub fn reload(&self) {
+        if let Some(dir) = self.dir() {
+            self.navigate(dir);
+        }
+    }
+
+    /// Opens `dir` in this pane. If it cannot be read, the pane keeps showing
+    /// the previous folder and reports the error, unless there is nothing
+    /// valid to keep (first load, or the current folder itself failed).
+    pub fn navigate(&self, dir: PathBuf) {
+        match list_dir(&dir) {
+            Ok(listing) => {
+                self.inner.state.borrow_mut().complete(dir.clone());
+                self.inner.path_bar.set_path(&dir);
+                self.show_listing(listing);
             }
-        };
+            Err(err) => {
+                let current = self.dir();
+                if current.is_some() && current.as_ref() != Some(&dir) {
+                    self.show_message(&format!("Cannot open folder: {err}"), true);
+                } else {
+                    self.inner.path_bar.set_path(&dir);
+                    self.inner.store.remove_all();
+                    self.show_error(&err);
+                }
+            }
+        }
+        for callback in self.inner.on_changed.borrow().iter() {
+            callback();
+        }
+    }
 
+    fn activate(&self, position: u32) {
+        let Some(object) = self.inner.store.item(position).and_downcast::<FileObject>() else {
+            return;
+        };
+        let entry = object.entry();
+        if entry.leads_to_dir() {
+            self.navigate(entry.path.clone());
+        }
+    }
+
+    fn show_listing(&self, listing: DirListing) {
+        self.hide_message();
         if !listing.errors.is_empty() {
             let count = listing.errors.len();
             let noun = if count == 1 { "item" } else { "items" };
-            self.warning
-                .set_text(&format!("{count} {noun} could not be read"));
+            self.show_message(&format!("{count} {noun} could not be read"), false);
             let details: Vec<String> = listing.errors.iter().map(ToString::to_string).collect();
-            self.warning.set_tooltip_text(Some(&details.join("\n")));
-            self.warning.set_visible(true);
+            self.inner
+                .message
+                .set_tooltip_text(Some(&details.join("\n")));
         }
 
         let mut entries = listing.entries;
@@ -160,22 +249,41 @@ impl FilePane {
         });
 
         let objects: Vec<FileObject> = entries.into_iter().map(FileObject::new).collect();
-        self.store.splice(0, self.store.n_items(), &objects);
-        self.stack
+        let store = &self.inner.store;
+        store.splice(0, store.n_items(), &objects);
+        self.inner
+            .stack
             .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
     }
 
     fn show_error(&self, err: &FsError) {
+        self.hide_message();
         let title = match err {
             FsError::NotFound { .. } => "Folder not found",
             FsError::PermissionDenied { .. } => "Access denied",
             FsError::NotADirectory { .. } => "Not a folder",
             FsError::Io { .. } => "Cannot open folder",
         };
-        self.error_title.set_text(title);
-        self.error_detail.set_text(&err.to_string());
-        self.error_detail.set_visible(true);
-        self.stack.set_visible_child_name("error");
+        self.inner.error_title.set_text(title);
+        self.inner.error_detail.set_text(&err.to_string());
+        self.inner.error_detail.set_visible(true);
+        self.inner.stack.set_visible_child_name("error");
+    }
+
+    fn show_message(&self, text: &str, is_error: bool) {
+        let message = &self.inner.message;
+        message.set_text(text);
+        message.set_tooltip_text(None);
+        if is_error {
+            message.add_css_class("error");
+        } else {
+            message.remove_css_class("error");
+        }
+        message.set_visible(true);
+    }
+
+    fn hide_message(&self) {
+        self.inner.message.set_visible(false);
     }
 }
 
