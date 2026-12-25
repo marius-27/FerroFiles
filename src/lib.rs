@@ -4,3 +4,4 @@ pub mod format;
 pub mod fs;
 pub mod model;
 pub mod operations;
+pub mod search;
