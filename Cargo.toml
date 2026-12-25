@@ -6,3 +6,6 @@ edition = "2024"
 [dependencies]
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_20"] }
 thiserror = "2.0.24"
+
+[dev-dependencies]
+tempfile = "3.27.0"
