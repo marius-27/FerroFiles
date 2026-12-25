@@ -5,15 +5,19 @@ use ferrofiles::format::format_size;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
+use super::actions;
 use super::pane::FilePane;
 
 /// The two panes and which one is active. The active pane is the source
 /// of operations; the other one is the destination.
-struct Panes {
-    panes: [FilePane; 2],
-    active: Cell<usize>,
+pub(super) struct Panes {
+    pub(super) panes: [FilePane; 2],
+    pub(super) active: Cell<usize>,
     nav: NavButtons,
+    actions: ActionBar,
     status: StatusBar,
+    /// A file operation is running; actions stay disabled until it ends.
+    busy: Cell<bool>,
 }
 
 impl Panes {
@@ -25,8 +29,13 @@ impl Panes {
         self.update_controls();
     }
 
-    fn active_pane(&self) -> &FilePane {
+    pub(super) fn active_pane(&self) -> &FilePane {
         &self.panes[self.active.get()]
+    }
+
+    pub(super) fn set_busy(&self, busy: bool) {
+        self.busy.set(busy);
+        self.update_controls();
     }
 
     /// Syncs toolbar buttons and status bar with the active pane.
@@ -38,6 +47,12 @@ impl Panes {
         self.nav.forward.set_sensitive(pane.can_go_forward());
         self.nav.up.set_sensitive(pane.parent().is_some());
         self.nav.refresh.set_sensitive(dir.is_some());
+
+        let idle = !self.busy.get();
+        self.actions.new_folder.set_sensitive(idle && dir.is_some());
+        self.actions
+            .rename
+            .set_sensitive(idle && pane.selected_count() == 1);
 
         self.status.summary.set_text(&pane.summary());
         let space = dir.as_deref().map(free_space_label).unwrap_or_default();
@@ -84,6 +99,40 @@ impl NavButtons {
             row.append(button);
         }
         row
+    }
+}
+
+/// Buttons for file operations on the active pane, above the status bar.
+struct ActionBar {
+    root: gtk::Box,
+    rename: gtk::Button,
+    new_folder: gtk::Button,
+}
+
+impl ActionBar {
+    fn new() -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        root.add_css_class("ff-action-bar");
+
+        let button = |icon: &str, label: &str| {
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            content.append(&gtk::Image::from_icon_name(icon));
+            content.append(&gtk::Label::new(Some(label)));
+            let button = gtk::Button::builder().child(&content).build();
+            button.add_css_class("flat");
+            button.add_css_class("ff-action");
+            button
+        };
+        let rename = button("document-edit-symbolic", "Rename");
+        let new_folder = button("folder-new-symbolic", "New folder");
+        root.append(&rename);
+        root.append(&new_folder);
+
+        Self {
+            root,
+            rename,
+            new_folder,
+        }
     }
 }
 
@@ -154,7 +203,22 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
         panes: [FilePane::new(&home), FilePane::new(&right_dir)],
         active: Cell::new(0),
         nav,
+        actions: ActionBar::new(),
         status: StatusBar::new(),
+        busy: Cell::new(false),
+    });
+
+    let weak = Rc::downgrade(&panes);
+    panes.actions.new_folder.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::new_folder(&panes);
+        }
+    });
+    let weak = Rc::downgrade(&panes);
+    panes.actions.rename.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::rename(&panes);
+        }
     });
 
     // Toolbar buttons act on whichever pane is active.
@@ -245,6 +309,7 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
 
     let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
     view.append(&paned);
+    view.append(&panes.actions.root);
     view.append(&panes.status.root);
 
     // The panes live as long as the widget tree that shows them.

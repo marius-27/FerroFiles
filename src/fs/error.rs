@@ -1,5 +1,8 @@
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use super::names::NameProblem;
 
 /// Errors from filesystem access, always tied to the path involved.
 #[derive(Debug, thiserror::Error)]
@@ -12,6 +15,19 @@ pub enum FsError {
 
     #[error("{} is not a directory", path.display())]
     NotADirectory { path: PathBuf },
+
+    #[error("{} already exists", path.display())]
+    AlreadyExists { path: PathBuf },
+
+    /// The operation cannot be done safely here, so it is refused.
+    #[error("{what} is not supported for {}", path.display())]
+    Unsupported { path: PathBuf, what: &'static str },
+
+    #[error("invalid name “{}”: {problem}", name.to_string_lossy())]
+    InvalidName {
+        name: OsString,
+        problem: NameProblem,
+    },
 
     #[error("I/O error at {}: {source}", path.display())]
     Io {
@@ -29,17 +45,21 @@ impl FsError {
             io::ErrorKind::NotFound => Self::NotFound { path },
             io::ErrorKind::PermissionDenied => Self::PermissionDenied { path },
             io::ErrorKind::NotADirectory => Self::NotADirectory { path },
+            io::ErrorKind::AlreadyExists => Self::AlreadyExists { path },
             _ => Self::Io { path, source },
         }
     }
 
-    /// The path the error refers to.
+    /// The path the error refers to; for an invalid name, the name itself.
     pub fn path(&self) -> &Path {
         match self {
             Self::NotFound { path }
             | Self::PermissionDenied { path }
             | Self::NotADirectory { path }
+            | Self::AlreadyExists { path }
+            | Self::Unsupported { path, .. }
             | Self::Io { path, .. } => path,
+            Self::InvalidName { name, .. } => Path::new(name),
         }
     }
 }

@@ -1,0 +1,109 @@
+//! File operations started from the UI: dialogs, background job, refresh.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use ferrofiles::operations::Job;
+use gtk::prelude::*;
+
+use super::jobs;
+use super::name_dialog::{NameRequest, ask_name};
+use super::window::Panes;
+
+fn parent_window(panes: &Panes) -> Option<gtk::Window> {
+    panes.active_pane().widget().root().and_downcast()
+}
+
+/// Asks for a name and creates a folder in the active pane's folder.
+pub fn new_folder(panes: &Rc<Panes>) {
+    let Some(parent) = panes.active_pane().dir() else {
+        return;
+    };
+    let request = NameRequest {
+        title: "New folder",
+        accept_label: "Create",
+        initial: "New folder",
+        select_stem: false,
+    };
+    let weak = Rc::downgrade(panes);
+    ask_name(parent_window(panes).as_ref(), request, move |name| {
+        if let Some(panes) = weak.upgrade() {
+            let job = Job::CreateFolder {
+                parent: parent.clone(),
+                name,
+            };
+            start(&panes, job, parent.clone(), "Cannot create folder");
+        }
+    });
+}
+
+/// Asks for a new name for the single selected entry of the active pane.
+pub fn rename(panes: &Rc<Panes>) {
+    let entries = panes.active_pane().selected_entries();
+    let [entry] = entries.as_slice() else {
+        return;
+    };
+    let Some(parent) = entry.path.parent().map(Path::to_path_buf) else {
+        return;
+    };
+
+    let shown_name = entry.display_name().into_owned();
+    let original_name = entry.name.clone();
+    let path = entry.path.clone();
+    let request = NameRequest {
+        title: "Rename",
+        accept_label: "Rename",
+        initial: &shown_name,
+        select_stem: !entry.leads_to_dir(),
+    };
+    let weak = Rc::downgrade(panes);
+    let shown = shown_name.clone();
+    ask_name(parent_window(panes).as_ref(), request, move |new_name| {
+        // A non-UTF-8 name is shown lossily; if the text was left as shown,
+        // the user did not ask to change the real bytes.
+        let unchanged_lossy = original_name.to_str().is_none() && new_name == *shown;
+        if new_name == original_name || unchanged_lossy {
+            return;
+        }
+        if let Some(panes) = weak.upgrade() {
+            let job = Job::Rename {
+                path: path.clone(),
+                new_name,
+            };
+            start(&panes, job, parent.clone(), "Cannot rename");
+        }
+    });
+}
+
+/// Runs `job` in the background with actions disabled, then refreshes every
+/// pane showing `parent` and selects the result in the pane that started it.
+fn start(panes: &Rc<Panes>, job: Job, parent: PathBuf, failure: &'static str) {
+    let origin = panes.active.get();
+    panes.set_busy(true);
+
+    let weak = Rc::downgrade(panes);
+    let started = jobs::run(job, move |report| {
+        let Some(panes) = weak.upgrade() else { return };
+        panes.set_busy(false);
+
+        if let Some(error) = report.errors().next() {
+            panes.panes[origin].show_message(&format!("{failure}: {error}"), true);
+            return;
+        }
+        let result = report.done_paths().next().map(Path::to_path_buf);
+        for (index, pane) in panes.panes.iter().enumerate() {
+            if pane.dir().as_deref() != Some(parent.as_path()) {
+                continue;
+            }
+            match &result {
+                Some(path) if index == origin => pane.reload_selecting(path.clone()),
+                _ => pane.reload(),
+            }
+        }
+    });
+
+    if let Err(error) = started {
+        panes.set_busy(false);
+        panes.panes[origin].show_message(&format!("{failure}: could not start: {error}"), true);
+    }
+}

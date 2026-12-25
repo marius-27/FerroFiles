@@ -1,8 +1,9 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use super::FsError;
+use super::names::validate_name;
 use crate::model::{EntryKind, FileEntry, LinkTarget, is_hidden_name};
 
 /// Result of reading one directory.
@@ -43,6 +44,59 @@ pub fn list_dir(dir: &Path) -> Result<DirListing, FsError> {
     }
 
     Ok(listing)
+}
+
+/// Creates the folder `name` inside `parent` and returns its path.
+///
+/// `name` must be a single valid component. `mkdir` is exclusive: if
+/// anything already exists there it fails with `AlreadyExists`, so nothing
+/// is ever replaced and there is no check-then-create race.
+pub fn create_dir(parent: &Path, name: &OsStr) -> Result<PathBuf, FsError> {
+    validate_name(name).map_err(|problem| FsError::InvalidName {
+        name: name.to_os_string(),
+        problem,
+    })?;
+    let path = parent.join(name);
+    std::fs::create_dir(&path).map_err(|err| FsError::from_io(&path, err))?;
+    Ok(path)
+}
+
+/// Renames the entry at `path` to `new_name` in the same folder and returns
+/// the new path. Symbolic links are renamed themselves, never followed.
+///
+/// Never replaces an existing entry: it uses Linux `renameat2` with
+/// `RENAME_NOREPLACE`, which refuses atomically if the destination exists.
+/// If the filesystem does not support that flag the rename is refused
+/// (`Unsupported`) rather than falling back to an overwriting rename.
+pub fn rename(path: &Path, new_name: &OsStr) -> Result<PathBuf, FsError> {
+    validate_name(new_name).map_err(|problem| FsError::InvalidName {
+        name: new_name.to_os_string(),
+        problem,
+    })?;
+    let Some(parent) = path.parent().filter(|_| path.file_name().is_some()) else {
+        return Err(FsError::Unsupported {
+            path: path.to_path_buf(),
+            what: "renaming this folder",
+        });
+    };
+
+    let new_path = parent.join(new_name);
+    if new_path == path {
+        // Same name: nothing to do, and not a conflict with itself.
+        return Ok(new_path);
+    }
+
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, path, CWD, &new_path, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(new_path),
+        Err(Errno::EXIST) => Err(FsError::AlreadyExists { path: new_path }),
+        Err(Errno::INVAL | Errno::NOSYS) => Err(FsError::Unsupported {
+            path: path.to_path_buf(),
+            what: "renaming without overwriting",
+        }),
+        Err(errno) => Err(FsError::from_io(path, errno.into())),
+    }
 }
 
 fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {
