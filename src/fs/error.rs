@@ -19,6 +19,10 @@ pub enum FsError {
     #[error("{} already exists", path.display())]
     AlreadyExists { path: PathBuf },
 
+    /// The operation cannot be done safely here, so it is refused.
+    #[error("{what} is not supported for {}", path.display())]
+    Unsupported { path: PathBuf, what: &'static str },
+
     #[error("invalid name “{}”: {problem}", name.to_string_lossy())]
     InvalidName {
         name: OsString,
@@ -53,6 +57,7 @@ impl FsError {
             | Self::PermissionDenied { path }
             | Self::NotADirectory { path }
             | Self::AlreadyExists { path }
+            | Self::Unsupported { path, .. }
             | Self::Io { path, .. } => path,
             Self::InvalidName { name, .. } => Path::new(name),
         }

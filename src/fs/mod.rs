@@ -3,5 +3,5 @@ mod local;
 mod names;
 
 pub use error::FsError;
-pub use local::{DirListing, create_dir, list_dir};
+pub use local::{DirListing, create_dir, list_dir, rename};
 pub use names::{NameProblem, validate_name};

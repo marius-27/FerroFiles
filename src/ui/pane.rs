@@ -492,9 +492,10 @@ impl FilePane {
             FsError::NotFound { .. } => "Folder not found",
             FsError::PermissionDenied { .. } => "Access denied",
             FsError::NotADirectory { .. } => "Not a folder",
-            FsError::Io { .. } | FsError::AlreadyExists { .. } | FsError::InvalidName { .. } => {
-                "Cannot open folder"
-            }
+            FsError::Io { .. }
+            | FsError::AlreadyExists { .. }
+            | FsError::Unsupported { .. }
+            | FsError::InvalidName { .. } => "Cannot open folder",
         };
         self.inner.error_title.set_text(title);
         self.inner.error_detail.set_text(&err.to_string());

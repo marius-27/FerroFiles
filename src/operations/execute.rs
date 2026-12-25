@@ -10,6 +10,7 @@ use crate::fs;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
     CreateFolder { parent: PathBuf, name: OsString },
+    Rename { path: PathBuf, new_name: OsString },
 }
 
 impl Job {
@@ -17,6 +18,7 @@ impl Job {
     pub fn target(&self) -> PathBuf {
         match self {
             Self::CreateFolder { parent, name } => parent.join(name),
+            Self::Rename { path, .. } => path.clone(),
         }
     }
 }
@@ -36,6 +38,7 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
     });
     let result = match job {
         Job::CreateFolder { parent, name } => fs::create_dir(parent, name),
+        Job::Rename { path, new_name } => fs::rename(path, new_name),
     };
     progress(Progress {
         done: 1,
