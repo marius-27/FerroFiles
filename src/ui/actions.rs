@@ -1,9 +1,12 @@
 //! File operations started from the UI: dialogs, background job, refresh.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use ferrofiles::operations::Job;
+use ferrofiles::format::job_problem_summary;
+use ferrofiles::operations::{Job, JobReport};
+use gtk::gio;
 use gtk::prelude::*;
 
 use super::jobs;
@@ -27,13 +30,15 @@ pub fn new_folder(panes: &Rc<Panes>) {
     };
     let weak = Rc::downgrade(panes);
     ask_name(parent_window(panes).as_ref(), request, move |name| {
-        if let Some(panes) = weak.upgrade() {
-            let job = Job::CreateFolder {
-                parent: parent.clone(),
-                name,
-            };
-            start(&panes, job, parent.clone(), "Cannot create folder");
-        }
+        let Some(panes) = weak.upgrade() else { return };
+        let job = Job::CreateFolder {
+            parent: parent.clone(),
+            name,
+        };
+        let folder = parent.clone();
+        run_job(&panes, job, None, move |panes, origin, report| {
+            finish_single(panes, origin, &folder, &report, "Cannot create folder");
+        });
     });
 }
 
@@ -65,45 +70,185 @@ pub fn rename(panes: &Rc<Panes>) {
         if new_name == original_name || unchanged_lossy {
             return;
         }
-        if let Some(panes) = weak.upgrade() {
-            let job = Job::Rename {
-                path: path.clone(),
-                new_name,
-            };
-            start(&panes, job, parent.clone(), "Cannot rename");
-        }
+        let Some(panes) = weak.upgrade() else { return };
+        let job = Job::Rename {
+            path: path.clone(),
+            new_name,
+        };
+        let folder = parent.clone();
+        run_job(&panes, job, None, move |panes, origin, report| {
+            finish_single(panes, origin, &folder, &report, "Cannot rename");
+        });
     });
 }
 
-/// Runs `job` in the background with actions disabled, then refreshes every
-/// pane showing `parent` and selects the result in the pane that started it.
-fn start(panes: &Rc<Panes>, job: Job, parent: PathBuf, failure: &'static str) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Copy,
+    Move,
+}
+
+impl Transfer {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Move => "Move",
+        }
+    }
+
+    fn done_verb(self) -> &'static str {
+        match self {
+            Self::Copy => "Copied",
+            Self::Move => "Moved",
+        }
+    }
+}
+
+/// Copies or moves the active pane's selection into the other pane's
+/// folder, after a confirmation naming source, destination and items.
+pub fn copy_or_move(panes: &Rc<Panes>, kind: Transfer) {
+    let origin = panes.active.get();
+    let source_pane = &panes.panes[origin];
+    let target_pane = &panes.panes[1 - origin];
+    let (Some(source_dir), Some(destination)) = (source_pane.dir(), target_pane.dir()) else {
+        return;
+    };
+    let entries = source_pane.selected_entries();
+    if entries.is_empty() {
+        return;
+    }
+
+    let count = entries.len();
+    let items = if count == 1 { "item" } else { "items" };
+    let mut names: Vec<String> = entries
+        .iter()
+        .take(5)
+        .map(|entry| format!("• {}", entry.display_name()))
+        .collect();
+    if count > 5 {
+        names.push(format!("… and {} more", count - 5));
+    }
+    let detail = format!(
+        "From: {}\nTo: {}\n\n{}",
+        source_dir.display(),
+        destination.display(),
+        names.join("\n")
+    );
+    let dialog = gtk::AlertDialog::builder()
+        .modal(true)
+        .message(format!("{} {count} {items}?", kind.verb()))
+        .detail(detail)
+        .buttons(["Cancel", kind.verb()])
+        .cancel_button(0)
+        .default_button(1)
+        .build();
+
+    let sources: Vec<PathBuf> = entries.into_iter().map(|entry| entry.path).collect();
+    let weak = Rc::downgrade(panes);
+    dialog.choose(
+        parent_window(panes).as_ref(),
+        None::<&gio::Cancellable>,
+        move |choice| {
+            if choice != Ok(1) {
+                return;
+            }
+            let Some(panes) = weak.upgrade() else { return };
+            let job = match kind {
+                Transfer::Copy => Job::Copy {
+                    sources,
+                    destination: destination.clone(),
+                },
+                Transfer::Move => Job::Move {
+                    sources,
+                    destination: destination.clone(),
+                },
+            };
+            run_job(
+                &panes,
+                job,
+                Some(kind.verb()),
+                move |panes, origin, report| {
+                    // Both folders may have changed (a failed move can leave
+                    // partial results); reload both, selecting what arrived.
+                    let arrived: HashSet<PathBuf> =
+                        report.done_paths().map(Path::to_path_buf).collect();
+                    for pane in &panes.panes {
+                        if pane.dir().as_deref() == Some(destination.as_path()) {
+                            pane.reload_selecting(arrived.clone());
+                        } else if pane.dir().as_deref() == Some(source_dir.as_path()) {
+                            pane.reload();
+                        }
+                    }
+                    if let Some(message) = job_problem_summary(kind.done_verb(), &report) {
+                        panes.panes[origin].show_message(&message, true);
+                    }
+                },
+            );
+        },
+    );
+}
+
+/// After creating or renaming one entry: reload every pane showing
+/// `folder` and select the result in the pane that started it.
+fn finish_single(panes: &Panes, origin: usize, folder: &Path, report: &JobReport, failure: &str) {
+    if let Some(error) = report.errors().next() {
+        panes.panes[origin].show_message(&format!("{failure}: {error}"), true);
+        return;
+    }
+    let result: HashSet<PathBuf> = report.done_paths().map(Path::to_path_buf).collect();
+    for (index, pane) in panes.panes.iter().enumerate() {
+        if pane.dir().as_deref() != Some(folder) {
+            continue;
+        }
+        if index == origin {
+            pane.reload_selecting(result.clone());
+        } else {
+            pane.reload();
+        }
+    }
+}
+
+/// Runs `job` in the background with actions disabled. With a `verb`
+/// ("Copy"), the progress panel shows progress and offers Cancel. `after`
+/// gets the panes, the index of the pane that started the job, and the
+/// report.
+fn run_job(
+    panes: &Rc<Panes>,
+    job: Job,
+    verb: Option<&'static str>,
+    after: impl FnOnce(&Panes, usize, JobReport) + 'static,
+) {
     let origin = panes.active.get();
     panes.set_busy(true);
+    if let Some(verb) = verb {
+        panes.progress.start(verb);
+    }
 
+    let weak_progress = Rc::downgrade(panes);
     let weak = Rc::downgrade(panes);
-    let started = jobs::run(job, move |report| {
-        let Some(panes) = weak.upgrade() else { return };
-        panes.set_busy(false);
-
-        if let Some(error) = report.errors().next() {
-            panes.panes[origin].show_message(&format!("{failure}: {error}"), true);
-            return;
-        }
-        let result = report.done_paths().next().map(Path::to_path_buf);
-        for (index, pane) in panes.panes.iter().enumerate() {
-            if pane.dir().as_deref() != Some(parent.as_path()) {
-                continue;
+    let started = jobs::run(
+        job,
+        move |progress| {
+            if let (Some(verb), Some(panes)) = (verb, weak_progress.upgrade()) {
+                panes.progress.update(verb, &progress);
             }
-            match &result {
-                Some(path) if index == origin => pane.reload_selecting(path.clone()),
-                _ => pane.reload(),
-            }
-        }
-    });
+        },
+        move |report| {
+            let Some(panes) = weak.upgrade() else { return };
+            panes.job.borrow_mut().take();
+            panes.progress.finish();
+            panes.set_busy(false);
+            after(&panes, origin, report);
+        },
+    );
 
-    if let Err(error) = started {
-        panes.set_busy(false);
-        panes.panes[origin].show_message(&format!("{failure}: could not start: {error}"), true);
+    match started {
+        Ok(handle) => *panes.job.borrow_mut() = Some(handle),
+        Err(error) => {
+            panes.progress.finish();
+            panes.set_busy(false);
+            panes.panes[origin]
+                .show_message(&format!("Could not start the operation: {error}"), true);
+        }
     }
 }

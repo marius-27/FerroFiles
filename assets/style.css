@@ -253,3 +253,41 @@ window {
 .ff-dialog-problem {
   color: #e5534b;
 }
+
+/* Progress panel */
+
+.ff-progress-panel {
+  margin: 0 10px 10px 10px;
+  padding: 14px 18px;
+  background-color: @ff_surface;
+  border: 1px solid @ff_border;
+  border-radius: 8px;
+}
+
+.ff-progress-panel > image {
+  color: @ff_muted;
+}
+
+.ff-progress-title {
+  font-weight: 700;
+}
+
+.ff-progress-detail {
+  color: alpha(@ff_text, 0.75);
+}
+
+.ff-progress-panel progressbar > trough {
+  min-height: 8px;
+  border-radius: 4px;
+  background-color: alpha(@ff_text, 0.12);
+  background-image: none;
+  border: none;
+}
+
+.ff-progress-panel progressbar > trough > progress {
+  min-height: 8px;
+  border-radius: 4px;
+  border: none;
+  background-color: @ff_accent;
+  background-image: none;
+}

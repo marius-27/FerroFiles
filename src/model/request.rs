@@ -33,6 +33,11 @@ impl RequestTracker {
         }
     }
 
+    /// True while the newest request has not finished.
+    pub fn any_pending(&self) -> bool {
+        self.pending
+    }
+
     /// True while `id` is the newest request and has not finished.
     pub fn is_pending(&self, id: RequestId) -> bool {
         self.pending && id == self.latest

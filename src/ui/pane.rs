@@ -50,9 +50,12 @@ struct Inner {
     sort: Cell<SortOrder>,
     show_hidden: Cell<bool>,
     empty_title: gtk::Label,
-    /// Entry to select (and scroll to) when the next listing arrives,
-    /// e.g. a folder that was just created.
-    pending_select: RefCell<Option<PathBuf>>,
+    /// Entries to select (scrolling to the first) when the next listing
+    /// arrives, e.g. a folder that was just created or copied here.
+    pending_select: RefCell<Option<HashSet<PathBuf>>>,
+    /// Message to show once the load in progress has finished, so that a
+    /// reload does not immediately hide it.
+    pending_message: RefCell<Option<(String, bool)>>,
     /// Directory loads run in the background; only the newest one is applied.
     requests: RefCell<RequestTracker>,
     /// Page to return to if a load that showed the spinner fails.
@@ -130,6 +133,7 @@ impl FilePane {
                 show_hidden: Cell::new(false),
                 empty_title,
                 pending_select: RefCell::default(),
+                pending_message: RefCell::default(),
                 requests: RefCell::new(RequestTracker::new()),
                 page_before_loading: RefCell::default(),
                 stack,
@@ -252,9 +256,9 @@ impl FilePane {
         self.inner.selection.selection().size()
     }
 
-    /// Reloads the folder and selects `path` once it is listed.
-    pub fn reload_selecting(&self, path: PathBuf) {
-        *self.inner.pending_select.borrow_mut() = Some(path);
+    /// Reloads the folder and selects `paths` once they are listed.
+    pub fn reload_selecting(&self, paths: HashSet<PathBuf>) {
+        *self.inner.pending_select.borrow_mut() = Some(paths);
         self.reload();
     }
 
@@ -483,12 +487,10 @@ impl FilePane {
         // Remember the selection by path; entries that still exist stay
         // selected. A pending entry (just created/renamed) replaces it.
         let pending = self.inner.pending_select.borrow_mut().take();
-        let selected = match &pending {
-            Some(path) => HashSet::from([path.clone()]),
-            None => self.selected_paths(),
-        };
+        let scroll = pending.is_some();
+        let selected = pending.unwrap_or_else(|| self.selected_paths());
         let positions = positions_of(&selected, &visible);
-        let scroll_target = pending.and(positions.first().copied());
+        let scroll_target = positions.first().copied().filter(|_| scroll);
 
         let objects: Vec<FileObject> = visible.into_iter().map(FileObject::new).collect();
         let store = &self.inner.store;
@@ -530,6 +532,10 @@ impl FilePane {
             FsError::Io { .. }
             | FsError::AlreadyExists { .. }
             | FsError::Unsupported { .. }
+            | FsError::SameLocation { .. }
+            | FsError::DestinationInsideSource { .. }
+            | FsError::VerificationFailed { .. }
+            | FsError::SourceNotRemoved { .. }
             | FsError::InvalidName { .. } => "Cannot open folder",
         };
         self.inner.error_title.set_text(title);
@@ -538,7 +544,17 @@ impl FilePane {
         self.inner.stack.set_visible_child_name("error");
     }
 
+    /// Shows a message under the list. While a load is in progress the
+    /// message waits for it, so the refreshed list does not hide it.
     pub fn show_message(&self, text: &str, is_error: bool) {
+        if self.inner.requests.borrow().any_pending() {
+            *self.inner.pending_message.borrow_mut() = Some((text.to_owned(), is_error));
+            return;
+        }
+        self.display_message(text, is_error);
+    }
+
+    fn display_message(&self, text: &str, is_error: bool) {
         let message = &self.inner.message;
         message.set_text(text);
         message.set_tooltip_text(None);
@@ -550,8 +566,13 @@ impl FilePane {
         message.set_visible(true);
     }
 
+    /// Hides the current message, then shows one that was waiting for the
+    /// load that just finished.
     fn hide_message(&self) {
         self.inner.message.set_visible(false);
+        if let Some((text, is_error)) = self.inner.pending_message.borrow_mut().take() {
+            self.display_message(&text, is_error);
+        }
     }
 }
 

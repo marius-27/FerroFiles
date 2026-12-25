@@ -7,6 +7,9 @@ use gtk::{gio, glib};
 
 use super::actions;
 use super::pane::FilePane;
+use super::progress_panel::ProgressPanel;
+use ferrofiles::operations::JobHandle;
+use std::cell::RefCell;
 
 /// The two panes and which one is active. The active pane is the source
 /// of operations; the other one is the destination.
@@ -15,9 +18,12 @@ pub(super) struct Panes {
     pub(super) active: Cell<usize>,
     nav: NavButtons,
     actions: ActionBar,
+    pub(super) progress: ProgressPanel,
     status: StatusBar,
     /// A file operation is running; actions stay disabled until it ends.
     busy: Cell<bool>,
+    /// The running job, so it can be cancelled.
+    pub(super) job: RefCell<Option<JobHandle>>,
 }
 
 impl Panes {
@@ -49,6 +55,12 @@ impl Panes {
         self.nav.refresh.set_sensitive(dir.is_some());
 
         let idle = !self.busy.get();
+        // Copy/Move need a selection and a different folder in the other pane.
+        let other_dir = self.panes[1 - self.active.get()].dir();
+        let can_transfer =
+            idle && pane.selected_count() > 0 && other_dir.is_some() && other_dir != dir;
+        self.actions.copy.set_sensitive(can_transfer);
+        self.actions.move_to.set_sensitive(can_transfer);
         self.actions.new_folder.set_sensitive(idle && dir.is_some());
         self.actions
             .rename
@@ -105,6 +117,8 @@ impl NavButtons {
 /// Buttons for file operations on the active pane, above the status bar.
 struct ActionBar {
     root: gtk::Box,
+    copy: gtk::Button,
+    move_to: gtk::Button,
     rename: gtk::Button,
     new_folder: gtk::Button,
 }
@@ -123,13 +137,20 @@ impl ActionBar {
             button.add_css_class("ff-action");
             button
         };
+        let copy = button("edit-copy-symbolic", "Copy");
+        let move_to = button("go-next-symbolic", "Move");
         let rename = button("document-edit-symbolic", "Rename");
         let new_folder = button("folder-new-symbolic", "New folder");
-        root.append(&rename);
-        root.append(&new_folder);
+        copy.set_tooltip_text(Some("Copy the selection to the other pane"));
+        move_to.set_tooltip_text(Some("Move the selection to the other pane"));
+        for button in [&copy, &move_to, &rename, &new_folder] {
+            root.append(button);
+        }
 
         Self {
             root,
+            copy,
+            move_to,
             rename,
             new_folder,
         }
@@ -204,10 +225,35 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
         active: Cell::new(0),
         nav,
         actions: ActionBar::new(),
+        progress: ProgressPanel::new(),
         status: StatusBar::new(),
         busy: Cell::new(false),
+        job: RefCell::default(),
     });
 
+    // Cancel asks the worker to stop at its next check; it still reports
+    // which items were done.
+    let weak = Rc::downgrade(&panes);
+    panes.progress.cancel_button().connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade()
+            && let Some(job) = panes.job.borrow().as_ref()
+        {
+            job.cancel();
+            panes.progress.cancelling();
+        }
+    });
+
+    for (button, kind) in [
+        (&panes.actions.copy, actions::Transfer::Copy),
+        (&panes.actions.move_to, actions::Transfer::Move),
+    ] {
+        let weak = Rc::downgrade(&panes);
+        button.connect_clicked(move |_| {
+            if let Some(panes) = weak.upgrade() {
+                actions::copy_or_move(&panes, kind);
+            }
+        });
+    }
     let weak = Rc::downgrade(&panes);
     panes.actions.new_folder.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
@@ -278,8 +324,13 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
         let weak = Rc::downgrade(&panes);
         pane.selection()
             .connect_items_changed(move |_, _, _, _| refresh_if_active(&weak, index));
+        // Navigation in either pane matters: Copy/Move depend on both folders.
         let weak = Rc::downgrade(&panes);
-        pane.connect_changed(move || refresh_if_active(&weak, index));
+        pane.connect_changed(move || {
+            if let Some(panes) = weak.upgrade() {
+                panes.update_controls();
+            }
+        });
     }
     panes.activate(0);
     let first = panes.panes[0].clone();
@@ -309,6 +360,7 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
 
     let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
     view.append(&paned);
+    view.append(panes.progress.widget());
     view.append(&panes.actions.root);
     view.append(&panes.status.root);
 
