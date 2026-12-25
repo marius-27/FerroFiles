@@ -16,6 +16,7 @@ use gtk::{gio, glib};
 use super::entry_display;
 use super::file_object::FileObject;
 use super::path_bar::PathBar;
+use super::search_view::SearchView;
 
 /// One file panel: breadcrumb on top, folder contents below.
 /// Each pane keeps its own folder, selection and navigation state.
@@ -60,8 +61,9 @@ struct Inner {
     requests: RefCell<RequestTracker>,
     /// Page to return to if a load that showed the spinner fails.
     page_before_loading: RefCell<Option<glib::GString>>,
-    /// Pages: "list", "empty", "error", "loading".
+    /// Pages: "list", "empty", "error", "loading", "search".
     stack: gtk::Stack,
+    search: Rc<SearchView>,
     error_title: gtk::Label,
     error_detail: gtk::Label,
     /// Shown under the list for partial read errors and failed navigation.
@@ -96,6 +98,8 @@ impl FilePane {
         stack.add_named(&empty, Some("empty"));
         stack.add_named(&error, Some("error"));
         stack.add_named(&loading, Some("loading"));
+        let search = SearchView::new();
+        stack.add_named(search.widget(), Some("search"));
 
         let message = gtk::Label::builder()
             .xalign(0.0)
@@ -137,6 +141,7 @@ impl FilePane {
                 requests: RefCell::new(RequestTracker::new()),
                 page_before_loading: RefCell::default(),
                 stack,
+                search,
                 error_title,
                 error_detail,
                 message,
@@ -200,8 +205,85 @@ impl FilePane {
             }
         });
 
+        // Search results: activating one shows it in its folder.
+        let weak = pane.downgrade();
+        pane.inner.search.connect_open(move |entry| {
+            if let Some(pane) = weak.upgrade() {
+                pane.reveal(&entry.path);
+            }
+        });
+        let weak = pane.downgrade();
+        pane.inner.search.connect_close(move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.close_search();
+            }
+        });
+        let weak = pane.downgrade();
+        pane.inner.search.connect_update(move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.notify_changed();
+            }
+        });
+
         pane.navigate(dir.to_path_buf());
         pane
+    }
+
+    /// Searches below the current folder and shows the results in place
+    /// of the folder. A blank `text` closes the results instead.
+    pub fn search(&self, text: &str) {
+        let Some(dir) = self.dir() else { return };
+        if self
+            .inner
+            .search
+            .start(&dir, text, self.inner.show_hidden.get())
+        {
+            self.inner.stack.set_visible_child_name("search");
+            self.inner.search.focus_list();
+            self.notify_changed();
+        } else {
+            self.close_search();
+        }
+    }
+
+    /// True while search results are shown instead of the folder.
+    pub fn searching(&self) -> bool {
+        self.inner.stack.visible_child_name().as_deref() == Some("search")
+    }
+
+    /// Stops a running search, keeping its results. Returns false if no
+    /// search was running.
+    pub fn stop_search(&self) -> bool {
+        let running = self.searching() && self.inner.search.is_running();
+        if running {
+            self.inner.search.stop();
+        }
+        running
+    }
+
+    /// Closes the results and shows the folder again.
+    pub fn close_search(&self) {
+        let was_searching = self.searching();
+        self.inner.search.clear();
+        if was_searching {
+            self.inner.stack.set_visible_child_name("list");
+            self.rebuild();
+            self.focus_list();
+            self.notify_changed();
+        }
+    }
+
+    /// Opens the folder containing `path` and selects it there.
+    pub fn reveal(&self, path: &Path) {
+        let Some(parent) = path.parent() else { return };
+        *self.inner.pending_select.borrow_mut() = Some(HashSet::from([path.to_path_buf()]));
+        self.navigate(parent.to_path_buf());
+    }
+
+    fn notify_changed(&self) {
+        for callback in self.inner.on_changed.borrow().iter() {
+            callback();
+        }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -235,15 +317,23 @@ impl FilePane {
 
     /// Moves keyboard focus to the file list.
     pub fn focus_list(&self) {
-        self.inner.column_view.grab_focus();
+        if self.searching() {
+            self.inner.search.focus_list();
+        } else {
+            self.inner.column_view.grab_focus();
+        }
     }
 
     pub fn connect_changed(&self, callback: impl Fn() + 'static) {
         self.inner.on_changed.borrow_mut().push(Box::new(callback));
     }
 
-    /// The selected entries, in list order.
+    /// The selected entries, in list order. Empty while search results
+    /// are shown: actions never act on a selection the user cannot see.
     pub fn selected_entries(&self) -> Vec<FileEntry> {
+        if self.searching() {
+            return Vec::new();
+        }
         let store = &self.inner.store;
         (0..store.n_items())
             .filter(|&position| self.inner.selection.is_selected(position))
@@ -252,7 +342,11 @@ impl FilePane {
             .collect()
     }
 
+    /// Selected entries in the folder; 0 while search results are shown.
     pub fn selected_count(&self) -> u64 {
+        if self.searching() {
+            return 0;
+        }
         self.inner.selection.selection().size()
     }
 
@@ -274,6 +368,9 @@ impl FilePane {
 
     /// "N items" or "X of N selected (size)" for the status bar.
     pub fn summary(&self) -> String {
+        if self.searching() {
+            return self.inner.search.summary();
+        }
         let store = &self.inner.store;
         let total = store.n_items();
         let mut selected = 0;
@@ -384,6 +481,12 @@ impl FilePane {
         let previous_page = self.inner.page_before_loading.borrow_mut().take();
         match result {
             Ok(listing) => {
+                // Going somewhere closes search results; a reload (e.g.
+                // after a copy into this folder) keeps them on screen.
+                if kind != NavKind::Reload && self.searching() {
+                    self.inner.search.clear();
+                    self.inner.stack.set_visible_child_name("list");
+                }
                 self.inner.state.borrow_mut().complete(dir.clone(), kind);
                 self.inner.path_bar.set_path(&dir);
                 // A folder loaded: leave the error page if it was showing
@@ -409,9 +512,7 @@ impl FilePane {
                 }
             }
         }
-        for callback in self.inner.on_changed.borrow().iter() {
-            callback();
-        }
+        self.notify_changed();
     }
 
     fn show_loading(&self, id: RequestId) {
@@ -520,8 +621,10 @@ impl FilePane {
                 "Only hidden files here"
             });
         }
-        // Keep the error page if the folder itself failed to load.
-        if self.inner.stack.visible_child_name().as_deref() != Some("error") {
+        // Keep the error page if the folder itself failed to load, and
+        // search results while they are shown.
+        let page = self.inner.stack.visible_child_name();
+        if !matches!(page.as_deref(), Some("error" | "search")) {
             self.inner
                 .stack
                 .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
@@ -652,7 +755,7 @@ fn sort_key_from_id(id: &str) -> Option<SortKey> {
 }
 
 /// Name cell: file icon followed by the name.
-fn name_factory() -> gtk::SignalListItemFactory {
+pub(super) fn name_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
@@ -685,7 +788,9 @@ fn name_factory() -> gtk::SignalListItemFactory {
 }
 
 /// Plain text cell filled by `text`.
-fn label_factory(text: fn(&FileEntry) -> String) -> gtk::SignalListItemFactory {
+pub(super) fn label_factory(
+    text: impl Fn(&FileEntry) -> String + 'static,
+) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
