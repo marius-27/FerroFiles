@@ -86,9 +86,8 @@ pub fn rename(path: &Path, new_name: &OsStr) -> Result<PathBuf, FsError> {
         return Ok(new_path);
     }
 
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
-    match renameat_with(CWD, path, CWD, &new_path, RenameFlags::NOREPLACE) {
+    match rename_noreplace(path, &new_path) {
         Ok(()) => Ok(new_path),
         Err(Errno::EXIST) => Err(FsError::AlreadyExists { path: new_path }),
         Err(Errno::INVAL | Errno::NOSYS) => Err(FsError::Unsupported {
@@ -97,6 +96,14 @@ pub fn rename(path: &Path, new_name: &OsStr) -> Result<PathBuf, FsError> {
         }),
         Err(errno) => Err(FsError::from_io(path, errno.into())),
     }
+}
+
+/// `renameat2(from, to, RENAME_NOREPLACE)`: moves `from` to `to` only if
+/// nothing exists at `to`, atomically. Errors: `EXIST` (destination taken),
+/// `XDEV` (different filesystems), `INVAL`/`NOSYS` (flag not supported).
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> Result<(), rustix::io::Errno> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
 }
 
 fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {

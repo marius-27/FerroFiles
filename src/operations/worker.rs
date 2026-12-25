@@ -87,6 +87,7 @@ mod tests {
                     progress(Progress {
                         done,
                         total: Some(3),
+                        current: None,
                     });
                 }
                 JobReport {

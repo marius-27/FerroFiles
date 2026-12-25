@@ -7,11 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::fs::FsError;
 
-/// How far a job has got. `total` is `None` when it is not known yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How far a job has got. `total` is `None` when it is not known yet
+/// (e.g. while a folder tree is still being measured).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
     pub done: u64,
     pub total: Option<u64>,
+    /// The item being processed, when there is one.
+    pub current: Option<PathBuf>,
 }
 
 impl Progress {
@@ -138,7 +141,11 @@ mod tests {
 
     #[test]
     fn progress_fraction() {
-        let p = |done, total| Progress { done, total };
+        let p = |done, total| Progress {
+            done,
+            total,
+            current: None,
+        };
         assert_eq!(p(5, Some(10)).fraction(), Some(0.5));
         assert_eq!(p(0, Some(0)).fraction(), Some(1.0));
         assert_eq!(p(3, None).fraction(), None);
