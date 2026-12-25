@@ -1,8 +1,9 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use super::FsError;
+use super::names::validate_name;
 use crate::model::{EntryKind, FileEntry, LinkTarget, is_hidden_name};
 
 /// Result of reading one directory.
@@ -43,6 +44,21 @@ pub fn list_dir(dir: &Path) -> Result<DirListing, FsError> {
     }
 
     Ok(listing)
+}
+
+/// Creates the folder `name` inside `parent` and returns its path.
+///
+/// `name` must be a single valid component. `mkdir` is exclusive: if
+/// anything already exists there it fails with `AlreadyExists`, so nothing
+/// is ever replaced and there is no check-then-create race.
+pub fn create_dir(parent: &Path, name: &OsStr) -> Result<PathBuf, FsError> {
+    validate_name(name).map_err(|problem| FsError::InvalidName {
+        name: name.to_os_string(),
+        problem,
+    })?;
+    let path = parent.join(name);
+    std::fs::create_dir(&path).map_err(|err| FsError::from_io(&path, err))?;
+    Ok(path)
 }
 
 fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {
