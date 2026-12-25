@@ -6,7 +6,8 @@ use std::time::Duration;
 use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
 use ferrofiles::model::{
-    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker,
+    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortOrder,
+    sort_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -377,15 +378,7 @@ impl FilePane {
         let mut entries = listing.entries;
         // Hidden files get a toggle later; until then they are not shown.
         entries.retain(|entry| !entry.hidden);
-        // Simple default order until configurable sorting exists:
-        // folders first, then by name.
-        entries.sort_by(|a, b| {
-            b.leads_to_dir().cmp(&a.leads_to_dir()).then_with(|| {
-                a.display_name()
-                    .to_lowercase()
-                    .cmp(&b.display_name().to_lowercase())
-            })
-        });
+        sort_entries(&mut entries, SortOrder::default());
 
         let objects: Vec<FileObject> = entries.into_iter().map(FileObject::new).collect();
         let store = &self.inner.store;
