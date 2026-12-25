@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
-use ferrofiles::model::{FileEntry, NavKind, PaneState};
-use gtk::gio;
+use ferrofiles::model::{FileEntry, NavKind, PaneState, RequestId, RequestTracker};
 use gtk::prelude::*;
+use gtk::{gio, glib};
 
 use super::entry_display;
 use super::file_object::FileObject;
@@ -19,6 +20,9 @@ use super::path_bar::PathBar;
 pub struct FilePane {
     inner: Rc<Inner>,
 }
+
+/// How long a load may take before the pane shows a spinner.
+const LOADING_DELAY: Duration = Duration::from_millis(200);
 
 /// Non-owning handle to a pane, for callbacks owned by the pane's own widgets.
 pub struct WeakPane(std::rc::Weak<Inner>);
@@ -37,6 +41,10 @@ struct Inner {
     selection: gtk::MultiSelection,
     column_view: gtk::ColumnView,
     state: RefCell<PaneState>,
+    /// Directory loads run in the background; only the newest one is applied.
+    requests: RefCell<RequestTracker>,
+    /// Page to return to if a load that showed the spinner fails.
+    page_before_loading: RefCell<Option<glib::GString>>,
     /// Pages: "list", "empty", "error", "loading".
     stack: gtk::Stack,
     error_title: gtk::Label,
@@ -66,8 +74,6 @@ impl FilePane {
         let (empty, _, _) = status_page("folder-open-symbolic", "This folder is empty");
         let (error, error_title, error_detail) = status_page("dialog-error-symbolic", "");
         error.add_css_class("ff-error");
-        // Loading is synchronous for now; this page becomes visible once
-        // directories are read in the background.
         let (loading, _, _) = status_page("content-loading-symbolic", "Loading…");
 
         let stack = gtk::Stack::builder().vexpand(true).build();
@@ -107,6 +113,8 @@ impl FilePane {
                 selection,
                 column_view: column_view.clone(),
                 state: RefCell::new(PaneState::new()),
+                requests: RefCell::new(RequestTracker::new()),
+                page_before_loading: RefCell::default(),
                 stack,
                 error_title,
                 error_detail,
@@ -239,8 +247,44 @@ impl FilePane {
         self.open(dir, NavKind::Visit);
     }
 
+    /// Starts loading `dir` on a worker thread; the UI stays responsive.
     fn open(&self, dir: PathBuf, kind: NavKind) {
-        match list_dir(&dir) {
+        let id = self.inner.requests.borrow_mut().begin();
+
+        // Show the spinner only if loading takes a noticeable time, so fast
+        // folders don't flicker.
+        let weak = self.downgrade();
+        glib::timeout_add_local_once(LOADING_DELAY, move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.show_loading(id);
+            }
+        });
+
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let worker_dir = dir.clone();
+            // The worker gets only plain Rust data, never GTK objects.
+            let result = gio::spawn_blocking(move || list_dir(&worker_dir))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(FsError::Io {
+                        path: dir.clone(),
+                        source: std::io::Error::other("directory reader stopped unexpectedly"),
+                    })
+                });
+
+            let Some(pane) = weak.upgrade() else { return };
+            // A newer navigation started meanwhile: drop this stale result.
+            if pane.inner.requests.borrow_mut().finish(id) {
+                pane.apply(dir, kind, result);
+            }
+        });
+    }
+
+    /// Applies the result of the newest load, on the main thread.
+    fn apply(&self, dir: PathBuf, kind: NavKind, result: Result<DirListing, FsError>) {
+        let previous_page = self.inner.page_before_loading.borrow_mut().take();
+        match result {
             Ok(listing) => {
                 self.inner.state.borrow_mut().complete(dir.clone(), kind);
                 self.inner.path_bar.set_path(&dir);
@@ -250,6 +294,10 @@ impl FilePane {
                 self.inner.state.borrow_mut().fail(&dir, kind);
                 let current = self.dir();
                 if current.is_some() && current.as_ref() != Some(&dir) {
+                    // Keep showing the previous folder.
+                    if let Some(page) = previous_page {
+                        self.inner.stack.set_visible_child_name(&page);
+                    }
                     self.show_message(&format!("Cannot open folder: {err}"), true);
                 } else {
                     self.inner.path_bar.set_path(&dir);
@@ -261,6 +309,14 @@ impl FilePane {
         for callback in self.inner.on_changed.borrow().iter() {
             callback();
         }
+    }
+
+    fn show_loading(&self, id: RequestId) {
+        if !self.inner.requests.borrow().is_pending(id) {
+            return;
+        }
+        *self.inner.page_before_loading.borrow_mut() = self.inner.stack.visible_child_name();
+        self.inner.stack.set_visible_child_name("loading");
     }
 
     fn activate(&self, position: u32) {
