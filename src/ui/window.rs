@@ -63,6 +63,9 @@ impl Panes {
         self.actions.move_to.set_sensitive(can_transfer);
         self.actions.new_folder.set_sensitive(idle && dir.is_some());
         self.actions
+            .trash
+            .set_sensitive(idle && pane.selected_count() > 0);
+        self.actions
             .rename
             .set_sensitive(idle && pane.selected_count() == 1);
 
@@ -121,6 +124,7 @@ struct ActionBar {
     move_to: gtk::Button,
     rename: gtk::Button,
     new_folder: gtk::Button,
+    trash: gtk::Button,
 }
 
 impl ActionBar {
@@ -141,9 +145,11 @@ impl ActionBar {
         let move_to = button("go-next-symbolic", "Move");
         let rename = button("document-edit-symbolic", "Rename");
         let new_folder = button("folder-new-symbolic", "New folder");
+        let trash = button("user-trash-symbolic", "Move to Trash");
+        trash.set_tooltip_text(Some("Move the selection to the trash (can be restored)"));
         copy.set_tooltip_text(Some("Copy the selection to the other pane"));
         move_to.set_tooltip_text(Some("Move the selection to the other pane"));
-        for button in [&copy, &move_to, &rename, &new_folder] {
+        for button in [&copy, &move_to, &rename, &new_folder, &trash] {
             root.append(button);
         }
 
@@ -153,6 +159,7 @@ impl ActionBar {
             move_to,
             rename,
             new_folder,
+            trash,
         }
     }
 }
@@ -254,6 +261,12 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
             }
         });
     }
+    let weak = Rc::downgrade(&panes);
+    panes.actions.trash.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::trash(&panes);
+        }
+    });
     let weak = Rc::downgrade(&panes);
     panes.actions.new_folder.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
