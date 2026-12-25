@@ -215,3 +215,41 @@ window {
 .ff-message.error {
   color: #e5534b;
 }
+
+/* Action bar */
+
+.ff-action-bar {
+  margin: 0 10px 10px 10px;
+  padding: 6px 8px;
+  background-color: @ff_surface;
+  border: 1px solid @ff_border;
+  border-radius: 8px;
+}
+
+.ff-action-bar button.ff-action {
+  padding: 8px 18px;
+  border-radius: 6px;
+}
+
+.ff-action-bar button.ff-action:hover {
+  background-color: alpha(@ff_text, 0.07);
+}
+
+.ff-action-bar button.ff-action:disabled {
+  opacity: 0.4;
+}
+
+/* Dialogs */
+
+.ff-dialog {
+  background-color: @ff_surface;
+}
+
+.ff-dialog-title {
+  font-weight: 700;
+  font-size: 1.1em;
+}
+
+.ff-dialog-problem {
+  color: #e5534b;
+}

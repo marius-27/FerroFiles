@@ -50,6 +50,9 @@ struct Inner {
     sort: Cell<SortOrder>,
     show_hidden: Cell<bool>,
     empty_title: gtk::Label,
+    /// Entry to select (and scroll to) when the next listing arrives,
+    /// e.g. a folder that was just created.
+    pending_select: RefCell<Option<PathBuf>>,
     /// Directory loads run in the background; only the newest one is applied.
     requests: RefCell<RequestTracker>,
     /// Page to return to if a load that showed the spinner fails.
@@ -126,6 +129,7 @@ impl FilePane {
                 sort: Cell::new(SortOrder::default()),
                 show_hidden: Cell::new(false),
                 empty_title,
+                pending_select: RefCell::default(),
                 requests: RefCell::new(RequestTracker::new()),
                 page_before_loading: RefCell::default(),
                 stack,
@@ -232,6 +236,26 @@ impl FilePane {
 
     pub fn connect_changed(&self, callback: impl Fn() + 'static) {
         self.inner.on_changed.borrow_mut().push(Box::new(callback));
+    }
+
+    /// The selected entries, in list order.
+    pub fn selected_entries(&self) -> Vec<FileEntry> {
+        let store = &self.inner.store;
+        (0..store.n_items())
+            .filter(|&position| self.inner.selection.is_selected(position))
+            .filter_map(|position| store.item(position).and_downcast::<FileObject>())
+            .map(|object| object.entry().clone())
+            .collect()
+    }
+
+    pub fn selected_count(&self) -> u64 {
+        self.inner.selection.selection().size()
+    }
+
+    /// Reloads the folder and selects `path` once it is listed.
+    pub fn reload_selecting(&self, path: PathBuf) {
+        *self.inner.pending_select.borrow_mut() = Some(path);
+        self.reload();
     }
 
     /// Paths of the selected entries.
@@ -456,9 +480,15 @@ impl FilePane {
             self.inner.sort.get(),
         );
 
-        // Remember the selection by path; entries that still exist stay selected.
-        let selected = self.selected_paths();
+        // Remember the selection by path; entries that still exist stay
+        // selected. A pending entry (just created/renamed) replaces it.
+        let pending = self.inner.pending_select.borrow_mut().take();
+        let selected = match &pending {
+            Some(path) => HashSet::from([path.clone()]),
+            None => self.selected_paths(),
+        };
         let positions = positions_of(&selected, &visible);
+        let scroll_target = pending.and(positions.first().copied());
 
         let objects: Vec<FileObject> = visible.into_iter().map(FileObject::new).collect();
         let store = &self.inner.store;
@@ -470,6 +500,11 @@ impl FilePane {
         }
         let everything = gtk::Bitset::new_range(0, store.n_items());
         self.inner.selection.set_selection(&wanted, &everything);
+        if let Some(position) = scroll_target {
+            self.inner
+                .column_view
+                .scroll_to(position, None, gtk::ListScrollFlags::FOCUS, None);
+        }
 
         if objects.is_empty() {
             self.inner.empty_title.set_text(if entries.is_empty() {
@@ -503,7 +538,7 @@ impl FilePane {
         self.inner.stack.set_visible_child_name("error");
     }
 
-    fn show_message(&self, text: &str, is_error: bool) {
+    pub fn show_message(&self, text: &str, is_error: bool) {
         let message = &self.inner.message;
         message.set_text(text);
         message.set_tooltip_text(None);

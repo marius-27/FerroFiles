@@ -1,5 +1,8 @@
+mod actions;
 mod entry_display;
 mod file_object;
+mod jobs;
+mod name_dialog;
 mod pane;
 mod path_bar;
 pub mod window;
