@@ -270,8 +270,17 @@ fn header_bar(nav: &NavButtons) -> gtk::HeaderBar {
 
     let brand = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     brand.add_css_class("ff-brand");
-    brand.append(&gtk::Image::from_icon_name("folder-symbolic"));
-    brand.append(&gtk::Label::new(Some("FerroFiles")));
+    let logo = gtk::Image::from_icon_name("folder-symbolic");
+    logo.set_pixel_size(20);
+    brand.append(&logo);
+    // At small sizes font hinting snaps the tops of F and l to the same pixel
+    // row, which looks clipped; 1.3x leaves room for the real letter shapes.
+    let title = gtk::Label::new(Some("FerroFiles"));
+    let attrs = gtk::pango::AttrList::new();
+    attrs.insert(gtk::pango::AttrFloat::new_scale(1.3));
+    attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+    title.set_attributes(Some(&attrs));
+    brand.append(&title);
     header.pack_start(&brand);
 
     header.pack_start(&nav.widget());
