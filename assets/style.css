@@ -86,3 +86,45 @@ window {
 .ff-crumb-sep {
   color: @ff_muted;
 }
+
+/* File list */
+
+.ff-file-list {
+  background: none;
+}
+
+.ff-file-list > header > button {
+  background: none;
+  border: none;
+  border-bottom: 1px solid @ff_border;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 12px;
+  font-weight: 600;
+}
+
+.ff-file-list > listview {
+  background: none;
+}
+
+.ff-file-list > listview > row {
+  margin: 1px 6px;
+  border-radius: 6px;
+}
+
+.ff-file-list > listview > row > cell {
+  padding: 7px 12px;
+}
+
+.ff-file-list > listview > row:hover {
+  background-color: alpha(@ff_text, 0.05);
+}
+
+.ff-file-list > listview > row:selected {
+  background-color: alpha(@ff_accent, 0.55);
+  color: white;
+}
+
+.ff-cell {
+  color: alpha(@ff_text, 0.85);
+}

@@ -1,6 +1,9 @@
+mod entry_display;
+mod file_object;
 mod pane;
 mod path_bar;
 pub mod window;
+
 use gtk::gdk;
 
 /// Loads the application stylesheet and prefers the dark variant of the theme.
