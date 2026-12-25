@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Build, lint and test (Linux)
+    runs-on: ubuntu-latest
+    # FerroFiles needs GTK 4.20 or newer; Ubuntu runners ship older GTK,
+    # so the job runs in an Arch Linux container with current packages.
+    container: archlinux:latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Install GTK4 and Rust
+        run: |
+          pacman -Syu --noconfirm --needed gtk4 pkgconf base-devel rust git
+          pkg-config --modversion gtk4
+          rustc --version
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Check
+        run: cargo check --all-targets --locked
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # Logic tests only: they need no display. The UI has no automated
+      # tests yet (see the manual smoke test in the README); GUI tests
+      # added later must run under a virtual display such as Xvfb.
+      - name: Test
+        run: cargo test --all-targets --locked
+
+      - name: Release build
+        run: cargo build --release --locked
