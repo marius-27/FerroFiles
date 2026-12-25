@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "FerroFiles"
+name = "ferrofiles"
 version = "0.1.0"
