@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
-use ferrofiles::model::{FileEntry, NavKind, PaneState, RequestId, RequestTracker};
+use ferrofiles::model::{
+    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker,
+};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
@@ -319,14 +321,45 @@ impl FilePane {
         self.inner.stack.set_visible_child_name("loading");
     }
 
+    /// Double-click or Enter: folders open in the pane, files open in
+    /// their default application.
     fn activate(&self, position: u32) {
         let Some(object) = self.inner.store.item(position).and_downcast::<FileObject>() else {
             return;
         };
         let entry = object.entry();
-        if entry.leads_to_dir() {
-            self.navigate(entry.path.clone());
+        match entry.kind {
+            _ if entry.leads_to_dir() => self.navigate(entry.path.clone()),
+            EntryKind::File | EntryKind::Symlink(LinkTarget::File) => self.open_file(entry),
+            EntryKind::Symlink(LinkTarget::Broken) => self.show_message(
+                &format!("“{}” is a broken link", entry.display_name()),
+                true,
+            ),
+            _ => self.show_message(
+                &format!(
+                    "“{}” is a special file and cannot be opened",
+                    entry.display_name()
+                ),
+                true,
+            ),
         }
+    }
+
+    /// Hands the file to the desktop (portal or default app). The path is
+    /// passed as a GFile, never through a shell.
+    fn open_file(&self, entry: &FileEntry) {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&entry.path)));
+        let window = self.inner.root.root().and_downcast::<gtk::Window>();
+        let name = entry.display_name().into_owned();
+        let weak = self.downgrade();
+        launcher.launch(window.as_ref(), None::<&gio::Cancellable>, move |result| {
+            if let (Err(err), Some(pane)) = (result, weak.upgrade()) {
+                // Closing the "choose an app" dialog is not an error worth showing.
+                if !err.matches(gtk::DialogError::Dismissed) {
+                    pane.show_message(&format!("Cannot open “{name}”: {}", err.message()), true);
+                }
+            }
+        });
     }
 
     fn show_listing(&self, listing: DirListing) {
