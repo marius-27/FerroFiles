@@ -1,3 +1,7 @@
+mod entry_display;
+mod file_object;
+mod pane;
+mod path_bar;
 pub mod window;
 
 use gtk::gdk;
