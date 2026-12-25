@@ -23,6 +23,11 @@ pub enum Job {
         sources: Vec<PathBuf>,
         destination: PathBuf,
     },
+    /// Move every source into the `destination` folder.
+    Move {
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+    },
 }
 
 impl Job {
@@ -31,7 +36,7 @@ impl Job {
         match self {
             Self::CreateFolder { parent, name } => parent.join(name),
             Self::Rename { path, .. } => path.clone(),
-            Self::Copy { destination, .. } => destination.clone(),
+            Self::Copy { destination, .. } | Self::Move { destination, .. } => destination.clone(),
         }
     }
 }
@@ -52,6 +57,13 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
             sources,
             destination,
         } => return transfer::copy_entries(sources, destination, cancel, progress),
+        Job::Move {
+            sources,
+            destination,
+        } => {
+            let options = transfer::MoveOptions::default();
+            return transfer::move_entries(sources, destination, cancel, progress, options);
+        }
     };
     progress(Progress {
         done: 1,

@@ -7,5 +7,5 @@ mod worker;
 
 pub use execute::{Job, execute};
 pub use job::{CancelToken, JobEvent, JobReport, Outcome, Progress};
-pub use transfer::copy_entries;
+pub use transfer::{MoveOptions, copy_entries, move_entries};
 pub use worker::{JobHandle, spawn};

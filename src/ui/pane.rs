@@ -532,6 +532,8 @@ impl FilePane {
             | FsError::Unsupported { .. }
             | FsError::SameLocation { .. }
             | FsError::DestinationInsideSource { .. }
+            | FsError::VerificationFailed { .. }
+            | FsError::SourceNotRemoved { .. }
             | FsError::InvalidName { .. } => "Cannot open folder",
         };
         self.inner.error_title.set_text(title);

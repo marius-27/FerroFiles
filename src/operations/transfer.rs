@@ -1,4 +1,4 @@
-//! Copying (and later moving) entries between folders.
+//! Copying and moving entries between folders.
 //!
 //! Folders are copied recursively; symbolic links are copied as links and
 //! never followed; special files are refused.
@@ -224,7 +224,7 @@ fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
 #[derive(Debug)]
 enum Item {
     Folder { relative: PathBuf, mode: u32 },
-    File { relative: PathBuf },
+    File { relative: PathBuf, size: u64 },
     Link { relative: PathBuf, target: PathBuf },
 }
 
@@ -306,7 +306,10 @@ fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
             plan.items.push(Item::Link { relative, target });
         } else if kind.is_file() {
             plan.bytes = plan.bytes.saturating_add(metadata.len());
-            plan.items.push(Item::File { relative });
+            plan.items.push(Item::File {
+                relative,
+                size: metadata.len(),
+            });
         } else if kind.is_dir() {
             let mut children = Vec::new();
             for child in fs::read_dir(&path).map_err(io_failure(&path))? {
@@ -377,7 +380,7 @@ fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step
                 fs::create_dir(&target).map_err(io_failure(&target))?;
                 created.record(target, true);
             }
-            Item::File { relative } => {
+            Item::File { relative, .. } => {
                 let source = join(&plan.source, relative);
                 let target = join(&plan.target, relative);
                 copy_file(&source, &target, meter)?;
@@ -442,7 +445,10 @@ pub fn copy_entries(
             });
             continue;
         }
-        match copy_plan(plan, &mut meter) {
+        let result = copy_plan(plan, &mut meter);
+        // Always report the state after each source, however fast it was.
+        meter.emit(&plan.source, true);
+        match result {
             Ok(()) => report.outcomes.push(Outcome::Done {
                 path: plan.target.clone(),
             }),
@@ -468,6 +474,149 @@ pub fn copy_entries(
         }
     }
     report
+}
+
+/// Options for [`move_entries`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MoveOptions {
+    /// Behave as if every source were on another filesystem (copy, verify,
+    /// then remove the source). Lets tests exercise that path on one disk.
+    pub simulate_cross_device: bool,
+}
+
+/// Result of trying a plain rename.
+enum Renamed {
+    Done(PathBuf),
+    /// Needs copy + verify + remove; holds the target path.
+    NeedsCopy(PathBuf),
+}
+
+/// Moves each source into `destination`. On one filesystem this is an
+/// atomic no-replace rename. Across filesystems the source is copied,
+/// the copy verified, and only then the source removed; if removal fails
+/// that is reported separately and the copy stays in place.
+pub fn move_entries(
+    sources: &[PathBuf],
+    destination: &Path,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(Progress),
+    options: MoveOptions,
+) -> JobReport {
+    let mut meter = Meter::new(cancel, progress);
+    let mut report = JobReport::default();
+
+    // Phase 1: plain renames; collect what has to be copied.
+    let mut to_copy = Vec::new();
+    for source in sources {
+        if report.cancelled {
+            report.outcomes.push(Outcome::Cancelled {
+                path: source.clone(),
+            });
+            continue;
+        }
+        meter.emit(source, true);
+        let attempt =
+            try_rename(source, destination, options, &meter).and_then(|renamed| match renamed {
+                Renamed::Done(target) => Ok(Some(target)),
+                Renamed::NeedsCopy(target) => {
+                    to_copy.push(plan(source, target, &meter)?);
+                    Ok(None)
+                }
+            });
+        match attempt {
+            Ok(Some(target)) => report.outcomes.push(Outcome::Done { path: target }),
+            Ok(None) => {}
+            Err(stop) => record_stop(&mut report, source, stop),
+        }
+    }
+
+    // Phase 2: copy, verify, remove the source.
+    meter.set_total(Some(to_copy.iter().map(|plan| plan.bytes).sum()));
+    for plan in &to_copy {
+        if report.cancelled {
+            report.outcomes.push(Outcome::Cancelled {
+                path: plan.source.clone(),
+            });
+            continue;
+        }
+        let result = copy_plan(plan, &mut meter)
+            .and_then(|()| verify_copy(plan))
+            .and_then(|()| remove_source(plan));
+        meter.emit(&plan.source, true);
+        match result {
+            Ok(()) => report.outcomes.push(Outcome::Done {
+                path: plan.target.clone(),
+            }),
+            Err(stop) => record_stop(&mut report, &plan.source, stop),
+        }
+    }
+    report
+}
+
+fn try_rename(
+    source: &Path,
+    destination: &Path,
+    options: MoveOptions,
+    meter: &Meter<'_>,
+) -> Step<Renamed> {
+    meter.check()?;
+    let target = check_destination(source, destination)?;
+    if options.simulate_cross_device {
+        return Ok(Renamed::NeedsCopy(target));
+    }
+    match rename_noreplace(source, &target) {
+        Ok(()) => Ok(Renamed::Done(target)),
+        Err(Errno::EXIST) => Err(Stop::Failed(FsError::AlreadyExists { path: target })),
+        // Another filesystem, or no RENAME_NOREPLACE support: the copy
+        // path is safe because every item is created exclusively.
+        Err(Errno::XDEV | Errno::INVAL | Errno::NOSYS) => Ok(Renamed::NeedsCopy(target)),
+        Err(errno) => Err(Stop::Failed(FsError::from_io(source, errno.into()))),
+    }
+}
+
+/// Checks that every planned item exists at the target as planned.
+fn verify_copy(plan: &Plan) -> Step<()> {
+    for item in &plan.items {
+        let ok = match item {
+            Item::Folder { relative, .. } => join(&plan.target, relative).is_dir(),
+            Item::File { relative, size } => fs::symlink_metadata(join(&plan.target, relative))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == *size),
+            Item::Link { relative, target } => {
+                fs::read_link(join(&plan.target, relative)).is_ok_and(|link| link == *target)
+            }
+        };
+        if !ok {
+            return Err(Stop::Failed(FsError::VerificationFailed {
+                path: plan.target.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Removes exactly the planned items from the source, deepest first.
+/// Folders are removed only if empty, so anything added to the source
+/// after planning is kept (and reported).
+fn remove_source(plan: &Plan) -> Step<()> {
+    for item in plan.items.iter().rev() {
+        let (relative, is_folder) = match item {
+            Item::Folder { relative, .. } => (relative, true),
+            Item::File { relative, .. } | Item::Link { relative, .. } => (relative, false),
+        };
+        let path = join(&plan.source, relative);
+        let removed = if is_folder {
+            fs::remove_dir(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        removed.map_err(|source| {
+            Stop::Failed(FsError::SourceNotRemoved {
+                path: path.clone(),
+                source,
+            })
+        })?;
+    }
+    Ok(())
 }
 
 fn record_stop(report: &mut JobReport, source: &Path, stop: Stop) {
