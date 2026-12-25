@@ -7,6 +7,9 @@ use gtk::{gio, glib};
 
 use super::actions;
 use super::pane::FilePane;
+use super::progress_panel::ProgressPanel;
+use ferrofiles::operations::JobHandle;
+use std::cell::RefCell;
 
 /// The two panes and which one is active. The active pane is the source
 /// of operations; the other one is the destination.
@@ -15,9 +18,12 @@ pub(super) struct Panes {
     pub(super) active: Cell<usize>,
     nav: NavButtons,
     actions: ActionBar,
+    pub(super) progress: ProgressPanel,
     status: StatusBar,
     /// A file operation is running; actions stay disabled until it ends.
     busy: Cell<bool>,
+    /// The running job, so it can be cancelled.
+    pub(super) job: RefCell<Option<JobHandle>>,
 }
 
 impl Panes {
@@ -219,8 +225,22 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
         active: Cell::new(0),
         nav,
         actions: ActionBar::new(),
+        progress: ProgressPanel::new(),
         status: StatusBar::new(),
         busy: Cell::new(false),
+        job: RefCell::default(),
+    });
+
+    // Cancel asks the worker to stop at its next check; it still reports
+    // which items were done.
+    let weak = Rc::downgrade(&panes);
+    panes.progress.cancel_button().connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade()
+            && let Some(job) = panes.job.borrow().as_ref()
+        {
+            job.cancel();
+            panes.progress.cancelling();
+        }
     });
 
     for (button, kind) in [
@@ -340,6 +360,7 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
 
     let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
     view.append(&paned);
+    view.append(panes.progress.widget());
     view.append(&panes.actions.root);
     view.append(&panes.status.root);
 

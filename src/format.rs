@@ -1,6 +1,6 @@
 //! Human-readable formatting shared by the UI.
 
-use crate::operations::{JobReport, Outcome};
+use crate::operations::{JobReport, Outcome, Progress};
 
 /// Formats a byte count with binary units: `512 B`, `12.4 KiB`, `2.1 GiB`.
 pub fn format_size(bytes: u64) -> String {
@@ -33,6 +33,29 @@ pub fn selection_summary(selected: u32, total: u32, bytes: u64) -> String {
         format!("{selected} of {total} selected")
     } else {
         format!("{selected} of {total} selected ({})", format_size(bytes))
+    }
+}
+
+/// Title and detail for a running transfer, e.g. `("Copy: 64%",
+/// "812.4 MiB of 1.3 GiB — main.rs")`. While the total is unknown the
+/// title has no percentage and the detail says the job is preparing.
+pub fn progress_text(verb: &str, progress: &Progress) -> (String, String) {
+    let current = progress
+        .current
+        .as_deref()
+        .and_then(|path| path.file_name())
+        .map(|name| format!(" — {}", name.to_string_lossy()))
+        .unwrap_or_default();
+    match (progress.total, progress.fraction()) {
+        (Some(total), Some(fraction)) => (
+            format!("{verb}: {}%", (fraction * 100.0).floor() as u32),
+            format!(
+                "{} of {}{current}",
+                format_size(progress.done),
+                format_size(total)
+            ),
+        ),
+        _ => (verb.to_owned(), format!("Preparing{current}")),
     }
 }
 
@@ -76,9 +99,9 @@ pub fn job_problem_summary(done_verb: &str, report: &JobReport) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::{format_size, job_problem_summary, selection_summary};
+    use super::{format_size, job_problem_summary, progress_text, selection_summary};
     use crate::fs::FsError;
-    use crate::operations::{JobReport, Outcome};
+    use crate::operations::{JobReport, Outcome, Progress};
 
     #[test]
     fn small_sizes_are_in_bytes() {
@@ -168,6 +191,35 @@ mod tests {
         assert_eq!(
             job_problem_summary("Moved", &report).unwrap(),
             "Moved 1 of 2 items. Cancelled."
+        );
+    }
+
+    #[test]
+    fn progress_text_with_known_total() {
+        let progress = Progress {
+            done: 512 * 1024,
+            total: Some(1024 * 1024),
+            current: Some("/src/main.rs".into()),
+        };
+        assert_eq!(
+            progress_text("Copy", &progress),
+            (
+                "Copy: 50%".to_owned(),
+                "512.0 KiB of 1.0 MiB — main.rs".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn progress_text_while_preparing() {
+        let progress = Progress {
+            done: 0,
+            total: None,
+            current: Some("/src/project".into()),
+        };
+        assert_eq!(
+            progress_text("Move", &progress),
+            ("Move".to_owned(), "Preparing — project".to_owned())
         );
     }
 }
