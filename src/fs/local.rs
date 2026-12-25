@@ -3,7 +3,7 @@ use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use super::FsError;
-use crate::model::{EntryKind, FileEntry};
+use crate::model::{EntryKind, FileEntry, LinkTarget, is_hidden_name};
 
 /// Result of reading one directory.
 #[derive(Debug, Default)]
@@ -46,6 +46,30 @@ pub fn list_dir(dir: &Path) -> Result<DirListing, FsError> {
 }
 
 fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {
+    let hidden = is_hidden_name(&name);
+
+    if metadata.file_type().is_symlink() {
+        // Size and date describe the target, as most file managers show them.
+        // A missing target or a loop makes std::fs::metadata fail: broken link.
+        let target = std::fs::metadata(&path).ok();
+        let link_target = match &target {
+            Some(meta) if meta.is_dir() => LinkTarget::Directory,
+            Some(meta) if meta.is_file() => LinkTarget::File,
+            Some(_) => LinkTarget::Other,
+            None => LinkTarget::Broken,
+        };
+        let shown = target.as_ref().unwrap_or(metadata);
+
+        return FileEntry {
+            path,
+            name,
+            kind: EntryKind::Symlink(link_target),
+            size: (link_target == LinkTarget::File).then_some(shown.len()),
+            modified: shown.modified().ok(),
+            hidden,
+        };
+    }
+
     let kind = if metadata.is_dir() {
         EntryKind::Directory
     } else if metadata.is_file() {
@@ -60,5 +84,6 @@ fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> Fi
         kind,
         size: (kind == EntryKind::File).then_some(metadata.len()),
         modified: metadata.modified().ok(),
+        hidden,
     }
 }

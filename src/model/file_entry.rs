@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -8,8 +8,20 @@ use std::time::SystemTime;
 pub enum EntryKind {
     File,
     Directory,
+    /// A symbolic link; the link itself is never followed by operations.
+    Symlink(LinkTarget),
     /// Sockets, FIFOs, device nodes and anything else.
     Other,
+}
+
+/// What a symbolic link points to, resolved at listing time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    File,
+    Directory,
+    Other,
+    /// The target is missing, unreachable or part of a link loop.
+    Broken,
 }
 
 /// One item of a directory listing.
@@ -24,6 +36,8 @@ pub struct FileEntry {
     pub size: Option<u64>,
     /// Last modification time, when the filesystem provides it.
     pub modified: Option<SystemTime>,
+    /// Dotfile: the name starts with `.`.
+    pub hidden: bool,
 }
 
 impl FileEntry {
@@ -36,6 +50,20 @@ impl FileEntry {
     pub fn is_dir(&self) -> bool {
         self.kind == EntryKind::Directory
     }
+
+    /// True for directories and for links that point to a directory,
+    /// i.e. entries that can be opened as a folder.
+    pub fn leads_to_dir(&self) -> bool {
+        matches!(
+            self.kind,
+            EntryKind::Directory | EntryKind::Symlink(LinkTarget::Directory)
+        )
+    }
+}
+
+/// Linux convention: names starting with `.` are hidden.
+pub fn is_hidden_name(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
 }
 
 #[cfg(test)]
@@ -53,9 +81,18 @@ mod tests {
             kind: EntryKind::File,
             size: Some(0),
             modified: None,
+            hidden: false,
         };
 
         assert_eq!(entry.display_name(), "caf\u{FFFD}.txt");
         assert_eq!(entry.name.as_bytes(), b"caf\xe9.txt");
+    }
+
+    #[test]
+    fn detects_hidden_names() {
+        assert!(is_hidden_name(OsStr::new(".bashrc")));
+        assert!(is_hidden_name(OsStr::from_bytes(b".\xff")));
+        assert!(!is_hidden_name(OsStr::new("notes.txt")));
+        assert!(!is_hidden_name(OsStr::new("")));
     }
 }
