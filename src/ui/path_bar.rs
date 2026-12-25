@@ -39,18 +39,32 @@ pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<Crumb> {
 
 /// Read-only breadcrumb showing a pane's current folder.
 pub struct PathBar {
+    frame: gtk::ScrolledWindow,
     root: gtk::Box,
 }
 
 impl PathBar {
     pub fn new() -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        root.add_css_class("ff-path-bar");
-        Self { root }
+        root.set_margin_end(6);
+
+        // Long paths scroll inside the bar instead of widening the pane;
+        // the scrollbar stays hidden and the deepest folder stays in view.
+        let frame = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .child(&root)
+            .build();
+        frame.add_css_class("ff-path-bar");
+        frame
+            .hadjustment()
+            .connect_changed(|adj| adj.set_value(adj.upper() - adj.page_size()));
+
+        Self { frame, root }
     }
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
+    pub fn widget(&self) -> &gtk::ScrolledWindow {
+        &self.frame
     }
 
     pub fn set_path(&self, path: &Path) {
@@ -63,7 +77,8 @@ impl PathBar {
         let last = crumbs.len() - 1;
 
         for (index, crumb) in crumbs.iter().enumerate() {
-            if index > 0 {
+            // The root crumb is already "/", so it needs no separator after it.
+            if index > 0 && crumbs[index - 1].path != Path::new("/") {
                 let separator = gtk::Label::new(Some("/"));
                 separator.add_css_class("ff-crumb-sep");
                 self.root.append(&separator);
@@ -79,7 +94,6 @@ impl PathBar {
                 item.append(&gtk::Image::from_icon_name("user-home-symbolic"));
             }
             let label = gtk::Label::new(Some(&crumb.label));
-            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             item.append(&label);
             item.set_tooltip_text(Some(&crumb.path.to_string_lossy()));
             self.root.append(&item);
