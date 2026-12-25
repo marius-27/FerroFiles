@@ -20,8 +20,15 @@ window {
 
 .ff-brand {
   margin: 0 16px 0 4px;
+}
+
+/* Specific selector so the system theme's headerbar label rules don't win;
+   the padding gives the larger font room so its top isn't clipped. */
+headerbar .ff-brand > label {
   font-weight: 700;
   font-size: 1.15em;
+  padding: 4px 0;
+  min-height: 24px;
 }
 
 .ff-brand image {
@@ -34,6 +41,10 @@ window {
   border-radius: 6px;
   min-width: 36px;
   min-height: 28px;
+}
+
+.ff-search > image:first-child {
+  margin-right: 8px;
 }
 
 .ff-search {
