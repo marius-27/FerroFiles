@@ -52,6 +52,22 @@ pub fn sort_entries(entries: &mut [FileEntry], order: SortOrder) {
     entries.sort_by(|a, b| compare_entries(a, b, order));
 }
 
+/// The entries a pane shows: hidden ones dropped unless `show_hidden`,
+/// then sorted. Filtering never touches the filesystem.
+pub fn visible_entries(
+    entries: &[FileEntry],
+    show_hidden: bool,
+    order: SortOrder,
+) -> Vec<FileEntry> {
+    let mut visible: Vec<FileEntry> = entries
+        .iter()
+        .filter(|entry| show_hidden || !entry.hidden)
+        .cloned()
+        .collect();
+    sort_entries(&mut visible, order);
+    visible
+}
+
 pub fn compare_entries(a: &FileEntry, b: &FileEntry, order: SortOrder) -> Ordering {
     let direction = order.direction;
     let folders_first = b.leads_to_dir().cmp(&a.leads_to_dir());

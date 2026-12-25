@@ -127,6 +127,26 @@ window {
   font-weight: 600;
 }
 
+.ff-file-list > header > button sort-indicator {
+  min-width: 16px;
+  min-height: 16px;
+  margin-left: 6px;
+  color: @ff_accent;
+}
+
+.ff-file-list > header > button sort-indicator.ascending {
+  -gtk-icon-source: -gtk-icontheme("pan-up-symbolic");
+}
+
+.ff-file-list > header > button sort-indicator.descending {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+}
+
+/* Dotfiles are shown faded when hidden files are visible. */
+.ff-hidden-entry {
+  opacity: 0.55;
+}
+
 .ff-file-list > listview {
   background: none;
 }

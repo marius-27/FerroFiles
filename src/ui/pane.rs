@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -6,8 +6,8 @@ use std::time::Duration;
 use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
 use ferrofiles::model::{
-    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortOrder,
-    sort_entries,
+    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
+    SortKey, SortOrder, visible_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -44,6 +44,11 @@ struct Inner {
     selection: gtk::MultiSelection,
     column_view: gtk::ColumnView,
     state: RefCell<PaneState>,
+    /// Full listing of the current folder, hidden entries included.
+    entries: RefCell<Vec<FileEntry>>,
+    sort: Cell<SortOrder>,
+    show_hidden: Cell<bool>,
+    empty_title: gtk::Label,
     /// Directory loads run in the background; only the newest one is applied.
     requests: RefCell<RequestTracker>,
     /// Page to return to if a load that showed the spinner fails.
@@ -74,7 +79,7 @@ impl FilePane {
             .child(&column_view)
             .build();
 
-        let (empty, _, _) = status_page("folder-open-symbolic", "This folder is empty");
+        let (empty, empty_title, _) = status_page("folder-open-symbolic", "This folder is empty");
         let (error, error_title, error_detail) = status_page("dialog-error-symbolic", "");
         error.add_css_class("ff-error");
         let (loading, _, _) = status_page("content-loading-symbolic", "Loading…");
@@ -116,6 +121,10 @@ impl FilePane {
                 selection,
                 column_view: column_view.clone(),
                 state: RefCell::new(PaneState::new()),
+                entries: RefCell::default(),
+                sort: Cell::new(SortOrder::default()),
+                show_hidden: Cell::new(false),
+                empty_title,
                 requests: RefCell::new(RequestTracker::new()),
                 page_before_loading: RefCell::default(),
                 stack,
@@ -126,6 +135,53 @@ impl FilePane {
             }),
         };
         *weak_pane.borrow_mut() = Rc::downgrade(&pane.inner);
+
+        // Hidden files toggle, per pane, at the end of the path bar.
+        let hidden_toggle = gtk::ToggleButton::builder()
+            .icon_name("view-reveal-symbolic")
+            .tooltip_text("Show hidden files")
+            .build();
+        hidden_toggle.add_css_class("flat");
+        hidden_toggle.add_css_class("ff-path-edit");
+        let weak = pane.downgrade();
+        hidden_toggle.connect_toggled(move |toggle| {
+            if let Some(pane) = weak.upgrade() {
+                pane.inner.show_hidden.set(toggle.is_active());
+                pane.rebuild();
+            }
+        });
+        pane.inner.path_bar.widget().append(&hidden_toggle);
+
+        // Clicking a column header changes the sort order of this pane.
+        if let Some(sorter) = column_view.sorter().and_downcast::<gtk::ColumnViewSorter>() {
+            let weak = pane.downgrade();
+            let weak_view = column_view.downgrade();
+            sorter.connect_changed(move |sorter, _| {
+                let Some(pane) = weak.upgrade() else { return };
+                // Only one sort column is used: drop the previous ones so the
+                // old header loses its arrow. This emits `changed` once more.
+                if sorter.n_sort_columns() > 1
+                    && let Some(view) = weak_view.upgrade()
+                {
+                    view.sort_by_column(
+                        sorter.primary_sort_column().as_ref(),
+                        sorter.primary_sort_order(),
+                    );
+                    return;
+                }
+                let key = sorter
+                    .primary_sort_column()
+                    .and_then(|column| column.id())
+                    .and_then(|id| sort_key_from_id(&id))
+                    .unwrap_or_default();
+                let direction = match sorter.primary_sort_order() {
+                    gtk::SortType::Descending => SortDirection::Descending,
+                    _ => SortDirection::Ascending,
+                };
+                pane.inner.sort.set(SortOrder::new(key, direction));
+                pane.rebuild();
+            });
+        }
 
         // Double-click or Enter on a row.
         let weak = Rc::downgrade(&pane.inner);
@@ -375,17 +431,37 @@ impl FilePane {
                 .set_tooltip_text(Some(&details.join("\n")));
         }
 
-        let mut entries = listing.entries;
-        // Hidden files get a toggle later; until then they are not shown.
-        entries.retain(|entry| !entry.hidden);
-        sort_entries(&mut entries, SortOrder::default());
+        *self.inner.entries.borrow_mut() = listing.entries;
+        self.rebuild();
+    }
 
-        let objects: Vec<FileObject> = entries.into_iter().map(FileObject::new).collect();
+    /// Refills the list from the stored listing with the pane's current
+    /// sort order and hidden-files setting. No filesystem access.
+    fn rebuild(&self) {
+        let entries = self.inner.entries.borrow();
+        let visible = visible_entries(
+            &entries,
+            self.inner.show_hidden.get(),
+            self.inner.sort.get(),
+        );
+
+        let objects: Vec<FileObject> = visible.into_iter().map(FileObject::new).collect();
         let store = &self.inner.store;
         store.splice(0, store.n_items(), &objects);
-        self.inner
-            .stack
-            .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
+
+        if objects.is_empty() {
+            self.inner.empty_title.set_text(if entries.is_empty() {
+                "This folder is empty"
+            } else {
+                "Only hidden files here"
+            });
+        }
+        // Keep the error page if the folder itself failed to load.
+        if self.inner.stack.visible_child_name().as_deref() != Some("error") {
+            self.inner
+                .stack
+                .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
+        }
     }
 
     fn show_error(&self, err: &FsError) {
@@ -447,8 +523,14 @@ fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
     view.add_css_class("ff-file-list");
     view.set_vexpand(true);
 
+    // Each column gets a sorter only so its header becomes clickable and
+    // shows the arrow; the pane does the actual sorting (folders first etc.).
+    let header_sorter = || gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal);
+
     let name = gtk::ColumnViewColumn::new(Some("Name"), Some(name_factory()));
     name.set_expand(true);
+    name.set_id(Some("name"));
+    name.set_sorter(Some(&header_sorter()));
     view.append_column(&name);
 
     // Fixed starting widths keep the date visible; the user can resize them.
@@ -464,10 +546,23 @@ fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
         let column = gtk::ColumnViewColumn::new(Some(title), Some(label_factory(text)));
         column.set_resizable(true);
         column.set_fixed_width(width);
+        column.set_id(Some(&title.to_lowercase()));
+        column.set_sorter(Some(&header_sorter()));
         view.append_column(&column);
     }
 
+    view.sort_by_column(Some(&name), gtk::SortType::Ascending);
     view
+}
+
+fn sort_key_from_id(id: &str) -> Option<SortKey> {
+    match id {
+        "name" => Some(SortKey::Name),
+        "size" => Some(SortKey::Size),
+        "type" => Some(SortKey::Type),
+        "modified" => Some(SortKey::Modified),
+        _ => None,
+    }
 }
 
 /// Name cell: file icon followed by the name.
@@ -498,6 +593,7 @@ fn name_factory() -> gtk::SignalListItemFactory {
         if let Some(label) = cell.last_child().and_downcast::<gtk::Label>() {
             label.set_text(&entry.entry().display_name());
         }
+        set_hidden_class(&cell, entry.entry().hidden);
     });
     factory
 }
@@ -518,9 +614,19 @@ fn label_factory(text: fn(&FileEntry) -> String) -> gtk::SignalListItemFactory {
     factory.connect_bind(move |_, item| {
         if let Some((entry, label)) = bound::<gtk::Label>(item) {
             label.set_text(&text(entry.entry()));
+            set_hidden_class(&label, entry.entry().hidden);
         }
     });
     factory
+}
+
+/// Cells are recycled between rows, so the class is set or cleared every bind.
+fn set_hidden_class(widget: &impl IsA<gtk::Widget>, hidden: bool) {
+    if hidden {
+        widget.add_css_class("ff-hidden-entry");
+    } else {
+        widget.remove_css_class("ff-hidden-entry");
+    }
 }
 
 /// The file object and the cell widget of a list item being bound.
