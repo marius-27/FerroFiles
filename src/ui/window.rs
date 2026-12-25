@@ -8,6 +8,7 @@ use gtk::{gio, glib};
 use super::actions;
 use super::pane::FilePane;
 use super::progress_panel::ProgressPanel;
+use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
 use std::cell::RefCell;
 
@@ -63,12 +64,23 @@ impl Panes {
         self.actions.move_to.set_sensitive(can_transfer);
         self.actions.new_folder.set_sensitive(idle && dir.is_some());
         self.actions
+            .trash
+            .set_sensitive(idle && pane.selected_count() > 0);
+        self.actions
             .rename
             .set_sensitive(idle && pane.selected_count() == 1);
 
         self.status.summary.set_text(&pane.summary());
         let space = dir.as_deref().map(free_space_label).unwrap_or_default();
         self.status.space.set_text(&space);
+    }
+}
+
+/// Tooltip text followed by the command's key, e.g. "Rename (F2)".
+fn with_key(text: &str, command: Option<Command>) -> String {
+    match command.and_then(shortcuts::key_label) {
+        Some(key) => format!("{text} ({key})"),
+        None => text.to_owned(),
     }
 }
 
@@ -84,18 +96,18 @@ struct NavButtons {
 
 impl NavButtons {
     fn new() -> Self {
-        let button = |icon: &str, tooltip: &str| {
+        let button = |icon: &str, tooltip: &str, command: Option<Command>| {
             let button = gtk::Button::from_icon_name(icon);
-            button.set_tooltip_text(Some(tooltip));
+            button.set_tooltip_text(Some(&with_key(tooltip, command)));
             button.add_css_class("ff-nav-button");
             button
         };
         Self {
-            back: button("go-previous-symbolic", "Back"),
-            forward: button("go-next-symbolic", "Forward"),
-            up: button("go-up-symbolic", "Parent folder"),
-            home: button("go-home-symbolic", "Home folder"),
-            refresh: button("view-refresh-symbolic", "Refresh"),
+            back: button("go-previous-symbolic", "Back", Some(Command::Back)),
+            forward: button("go-next-symbolic", "Forward", Some(Command::Forward)),
+            up: button("go-up-symbolic", "Parent folder", Some(Command::Parent)),
+            home: button("go-home-symbolic", "Home folder", None),
+            refresh: button("view-refresh-symbolic", "Refresh", Some(Command::Refresh)),
         }
     }
 
@@ -121,6 +133,7 @@ struct ActionBar {
     move_to: gtk::Button,
     rename: gtk::Button,
     new_folder: gtk::Button,
+    trash: gtk::Button,
 }
 
 impl ActionBar {
@@ -141,9 +154,25 @@ impl ActionBar {
         let move_to = button("go-next-symbolic", "Move");
         let rename = button("document-edit-symbolic", "Rename");
         let new_folder = button("folder-new-symbolic", "New folder");
-        copy.set_tooltip_text(Some("Copy the selection to the other pane"));
-        move_to.set_tooltip_text(Some("Move the selection to the other pane"));
-        for button in [&copy, &move_to, &rename, &new_folder] {
+        let trash = button("user-trash-symbolic", "Move to Trash");
+        for (button, text, command) in [
+            (&copy, "Copy the selection to the other pane", Command::Copy),
+            (
+                &move_to,
+                "Move the selection to the other pane",
+                Command::Move,
+            ),
+            (&rename, "Rename", Command::Rename),
+            (&new_folder, "New folder", Command::NewFolder),
+            (
+                &trash,
+                "Move the selection to the trash; it can be restored",
+                Command::Trash,
+            ),
+        ] {
+            button.set_tooltip_text(Some(&with_key(text, Some(command))));
+        }
+        for button in [&copy, &move_to, &rename, &new_folder, &trash] {
             root.append(button);
         }
 
@@ -153,6 +182,7 @@ impl ActionBar {
             move_to,
             rename,
             new_folder,
+            trash,
         }
     }
 }
@@ -210,11 +240,81 @@ pub fn build(app: &gtk::Application) {
 
     let nav = NavButtons::new();
     window.set_titlebar(Some(&header_bar(&nav)));
-    window.set_child(Some(&dual_pane_view(nav)));
+    let (view, panes) = dual_pane_view(nav);
+    window.set_child(Some(&view));
+    install_shortcuts(&window, &panes);
     window.present();
 }
 
-fn dual_pane_view(nav: NavButtons) -> gtk::Box {
+/// True while keyboard focus is in a text field: keys then belong to it.
+fn typing(window: &gtk::Window) -> bool {
+    let mut widget = gtk::prelude::GtkWindowExt::focus(window);
+    while let Some(current) = widget {
+        if current.is::<gtk::Editable>() {
+            return true;
+        }
+        widget = current.parent();
+    }
+    false
+}
+
+/// Window-wide shortcuts, handled before the focused widget sees the key
+/// (so Tab switches panes) except while typing in a text field.
+fn install_shortcuts(window: &gtk::ApplicationWindow, panes: &Rc<Panes>) {
+    let controller = gtk::ShortcutController::new();
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    for &(accel, command) in shortcuts::SHORTCUTS {
+        let Some(trigger) = gtk::ShortcutTrigger::parse_string(accel) else {
+            continue;
+        };
+        let weak = Rc::downgrade(panes);
+        let window = window.clone();
+        let action = gtk::CallbackAction::new(move |_, _| match weak.upgrade() {
+            Some(panes) if !typing(window.upcast_ref()) => run_command(&panes, command),
+            _ => glib::Propagation::Proceed,
+        });
+        controller.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(action)));
+    }
+    window.add_controller(controller);
+}
+
+fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
+    let button = match command {
+        Command::SwitchPane => {
+            let other = 1 - panes.active.get();
+            panes.activate(other);
+            panes.panes[other].focus_list();
+            return glib::Propagation::Stop;
+        }
+        Command::Cancel => {
+            if let Some(job) = panes.job.borrow().as_ref() {
+                job.cancel();
+                panes.progress.cancelling();
+            } else {
+                panes.active_pane().selection().unselect_all();
+            }
+            return glib::Propagation::Stop;
+        }
+        Command::Parent => &panes.nav.up,
+        Command::Back => &panes.nav.back,
+        Command::Forward => &panes.nav.forward,
+        Command::Refresh => &panes.nav.refresh,
+        Command::Rename => &panes.actions.rename,
+        Command::Copy => &panes.actions.copy,
+        Command::Move => &panes.actions.move_to,
+        Command::NewFolder => &panes.actions.new_folder,
+        Command::Trash => &panes.actions.trash,
+    };
+    // Same rules as the mouse: a disabled button means "not now".
+    if button.is_sensitive() {
+        button.emit_clicked();
+        glib::Propagation::Stop
+    } else {
+        glib::Propagation::Proceed
+    }
+}
+
+fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
@@ -254,6 +354,12 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
             }
         });
     }
+    let weak = Rc::downgrade(&panes);
+    panes.actions.trash.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::trash(&panes);
+        }
+    });
     let weak = Rc::downgrade(&panes);
     panes.actions.new_folder.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
@@ -370,7 +476,7 @@ fn dual_pane_view(nav: NavButtons) -> gtk::Box {
         let _ = &keep_alive;
     });
 
-    view
+    (view, panes)
 }
 
 fn refresh_if_active(panes: &std::rc::Weak<Panes>, index: usize) {

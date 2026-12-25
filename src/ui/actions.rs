@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use ferrofiles::format::job_problem_summary;
+use ferrofiles::model::FileEntry;
 use ferrofiles::operations::{Job, JobReport};
 use gtk::gio;
 use gtk::prelude::*;
@@ -119,71 +120,130 @@ pub fn copy_or_move(panes: &Rc<Panes>, kind: Transfer) {
     }
 
     let count = entries.len();
-    let items = if count == 1 { "item" } else { "items" };
+    let detail = format!(
+        "From: {}\nTo: {}\n\n{}",
+        source_dir.display(),
+        destination.display(),
+        name_list(&entries)
+    );
+    let message = format!("{} {count} {}?", kind.verb(), items(count));
+
+    let sources: Vec<PathBuf> = entries.into_iter().map(|entry| entry.path).collect();
+    confirm(panes, &message, &detail, kind.verb(), move |panes| {
+        let job = match kind {
+            Transfer::Copy => Job::Copy {
+                sources,
+                destination: destination.clone(),
+            },
+            Transfer::Move => Job::Move {
+                sources,
+                destination: destination.clone(),
+            },
+        };
+        run_job(
+            panes,
+            job,
+            Some(kind.verb()),
+            move |panes, origin, report| {
+                // Both folders may have changed (a failed move can leave
+                // partial results); reload both, selecting what arrived.
+                let arrived: HashSet<PathBuf> =
+                    report.done_paths().map(Path::to_path_buf).collect();
+                for pane in &panes.panes {
+                    if pane.dir().as_deref() == Some(destination.as_path()) {
+                        pane.reload_selecting(arrived.clone());
+                    } else if pane.dir().as_deref() == Some(source_dir.as_path()) {
+                        pane.reload();
+                    }
+                }
+                if let Some(message) = job_problem_summary(kind.done_verb(), &report) {
+                    panes.panes[origin].show_message(&message, true);
+                }
+            },
+        );
+    });
+}
+
+/// Moves the active pane's selection to the trash after a confirmation
+/// that lists the items and says they can be restored. There is no
+/// permanent delete.
+pub fn trash(panes: &Rc<Panes>) {
+    let pane = panes.active_pane();
+    let Some(folder) = pane.dir() else { return };
+    let entries = pane.selected_entries();
+    if entries.is_empty() {
+        return;
+    }
+
+    let count = entries.len();
+    let message = format!("Move {count} {} to the trash?", items(count));
+    let detail = format!(
+        "From: {}\n\n{}\n\nYou can restore them from the trash.",
+        folder.display(),
+        name_list(&entries)
+    );
+    let paths: Vec<PathBuf> = entries.into_iter().map(|entry| entry.path).collect();
+    confirm(panes, &message, &detail, "Move to Trash", move |panes| {
+        let job = Job::Trash { paths };
+        run_job(panes, job, None, move |panes, origin, report| {
+            for pane in &panes.panes {
+                if pane.dir().as_deref() == Some(folder.as_path()) {
+                    pane.reload();
+                }
+            }
+            let message = job_problem_summary("Trashed", &report).unwrap_or_else(|| {
+                let done = report.done_paths().count();
+                format!("Moved {done} {} to the trash.", items(done))
+            });
+            panes.panes[origin].show_message(&message, !report.is_success());
+        });
+    });
+}
+
+fn items(count: usize) -> &'static str {
+    if count == 1 { "item" } else { "items" }
+}
+
+/// Up to five names as a bulleted list, then how many more.
+fn name_list(entries: &[FileEntry]) -> String {
     let mut names: Vec<String> = entries
         .iter()
         .take(5)
         .map(|entry| format!("• {}", entry.display_name()))
         .collect();
-    if count > 5 {
-        names.push(format!("… and {} more", count - 5));
+    if entries.len() > 5 {
+        names.push(format!("… and {} more", entries.len() - 5));
     }
-    let detail = format!(
-        "From: {}\nTo: {}\n\n{}",
-        source_dir.display(),
-        destination.display(),
-        names.join("\n")
-    );
+    names.join("\n")
+}
+
+/// Modal question with Cancel and `accept`; runs `on_accept` only when
+/// `accept` is chosen (Esc and closing the dialog cancel).
+fn confirm(
+    panes: &Rc<Panes>,
+    message: &str,
+    detail: &str,
+    accept: &str,
+    on_accept: impl FnOnce(&Rc<Panes>) + 'static,
+) {
     let dialog = gtk::AlertDialog::builder()
         .modal(true)
-        .message(format!("{} {count} {items}?", kind.verb()))
+        .message(message)
         .detail(detail)
-        .buttons(["Cancel", kind.verb()])
+        .buttons(["Cancel", accept])
         .cancel_button(0)
         .default_button(1)
         .build();
-
-    let sources: Vec<PathBuf> = entries.into_iter().map(|entry| entry.path).collect();
     let weak = Rc::downgrade(panes);
     dialog.choose(
         parent_window(panes).as_ref(),
         None::<&gio::Cancellable>,
         move |choice| {
-            if choice != Ok(1) {
-                return;
+            if choice == Ok(1)
+                && let Some(panes) = weak.upgrade()
+            {
+                on_accept(&panes);
             }
-            let Some(panes) = weak.upgrade() else { return };
-            let job = match kind {
-                Transfer::Copy => Job::Copy {
-                    sources,
-                    destination: destination.clone(),
-                },
-                Transfer::Move => Job::Move {
-                    sources,
-                    destination: destination.clone(),
-                },
-            };
-            run_job(
-                &panes,
-                job,
-                Some(kind.verb()),
-                move |panes, origin, report| {
-                    // Both folders may have changed (a failed move can leave
-                    // partial results); reload both, selecting what arrived.
-                    let arrived: HashSet<PathBuf> =
-                        report.done_paths().map(Path::to_path_buf).collect();
-                    for pane in &panes.panes {
-                        if pane.dir().as_deref() == Some(destination.as_path()) {
-                            pane.reload_selecting(arrived.clone());
-                        } else if pane.dir().as_deref() == Some(source_dir.as_path()) {
-                            pane.reload();
-                        }
-                    }
-                    if let Some(message) = job_problem_summary(kind.done_verb(), &report) {
-                        panes.panes[origin].show_message(&message, true);
-                    }
-                },
-            );
         },
     );
 }

@@ -28,6 +28,10 @@ pub enum Job {
         sources: Vec<PathBuf>,
         destination: PathBuf,
     },
+    /// Move every path to the desktop trash (never deletes permanently).
+    Trash {
+        paths: Vec<PathBuf>,
+    },
 }
 
 impl Job {
@@ -37,6 +41,7 @@ impl Job {
             Self::CreateFolder { parent, name } => parent.join(name),
             Self::Rename { path, .. } => path.clone(),
             Self::Copy { destination, .. } | Self::Move { destination, .. } => destination.clone(),
+            Self::Trash { paths } => paths.first().cloned().unwrap_or_default(),
         }
     }
 }
@@ -64,6 +69,7 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
             let options = transfer::MoveOptions::default();
             return transfer::move_entries(sources, destination, cancel, progress, options);
         }
+        Job::Trash { paths } => return trash_entries(paths, cancel, progress),
     };
     progress(Progress {
         done: 1,
@@ -82,4 +88,44 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
         outcomes: vec![outcome],
         cancelled: false,
     }
+}
+
+/// Trashes each path in turn, one outcome per path. Progress counts items.
+/// A cancel stops before the next item; the rest are marked cancelled.
+fn trash_entries(
+    paths: &[PathBuf],
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(Progress),
+) -> JobReport {
+    let total = u64::try_from(paths.len()).unwrap_or(u64::MAX);
+    let mut report = JobReport::default();
+    for (done, path) in (0u64..).zip(paths) {
+        if cancel.is_cancelled() {
+            report.cancelled = true;
+            report
+                .outcomes
+                .push(Outcome::Cancelled { path: path.clone() });
+            continue;
+        }
+        progress(Progress {
+            done,
+            total: Some(total),
+            current: Some(path.clone()),
+        });
+        report.outcomes.push(match fs::trash(path) {
+            Ok(()) => Outcome::Done { path: path.clone() },
+            Err(error) => Outcome::Failed {
+                path: path.clone(),
+                error,
+            },
+        });
+    }
+    if !report.cancelled {
+        progress(Progress {
+            done: total,
+            total: Some(total),
+            current: None,
+        });
+    }
+    report
 }
