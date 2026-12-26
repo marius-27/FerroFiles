@@ -10,9 +10,9 @@ use ferrofiles::operations::{Job, JobReport};
 use gtk::gio;
 use gtk::prelude::*;
 
-use super::jobs;
 use super::name_dialog::{NameRequest, ask_name};
 use super::window::Panes;
+use super::{batch_rename, jobs};
 
 fn parent_window(panes: &Panes) -> Option<gtk::Window> {
     panes.active_pane().widget().root().and_downcast()
@@ -43,9 +43,13 @@ pub fn new_folder(panes: &Rc<Panes>) {
     });
 }
 
-/// Asks for a new name for the single selected entry of the active pane.
+/// Asks for a new name for the selected entry of the active pane, or for a
+/// rule and a confirmed preview if several are selected.
 pub fn rename(panes: &Rc<Panes>) {
     let entries = panes.active_pane().selected_entries();
+    if entries.len() > 1 {
+        return rename_several(panes, &entries);
+    }
     let [entry] = entries.as_slice() else {
         return;
     };
@@ -79,6 +83,28 @@ pub fn rename(panes: &Rc<Panes>) {
         let folder = parent.clone();
         run_job(&panes, job, None, move |panes, origin, report| {
             finish_single(panes, origin, &folder, &report, "Cannot rename");
+        });
+    });
+}
+
+fn rename_several(panes: &Rc<Panes>, entries: &[FileEntry]) {
+    let Some(folder) = panes.active_pane().dir() else {
+        return;
+    };
+    let weak = Rc::downgrade(panes);
+    let window = parent_window(panes);
+    batch_rename::ask(window.as_ref(), folder.clone(), entries, move |renames| {
+        let Some(panes) = weak.upgrade() else { return };
+        let job = Job::BatchRename {
+            folder: folder.clone(),
+            renames,
+        };
+        let folder = folder.clone();
+        run_job(&panes, job, None, move |panes, origin, report| {
+            reload_folder(panes, origin, &folder, &report);
+            if let Some(message) = job_problem_summary("Renamed", &report) {
+                panes.sides[origin].current().show_message(&message, true);
+            }
         });
     });
 }
@@ -259,6 +285,12 @@ fn finish_single(panes: &Panes, origin: usize, folder: &Path, report: &JobReport
             .show_message(&format!("{failure}: {error}"), true);
         return;
     }
+    reload_folder(panes, origin, folder, report);
+}
+
+/// Reloads every tab showing `folder`; those on the side that started the
+/// job select what it produced.
+fn reload_folder(panes: &Panes, origin: usize, folder: &Path, report: &JobReport) {
     let result: HashSet<PathBuf> = report.done_paths().map(Path::to_path_buf).collect();
     for (index, side) in panes.sides.iter().enumerate() {
         for pane in side.panes() {

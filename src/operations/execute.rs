@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::job::{CancelToken, JobReport, Outcome, Progress};
-use super::transfer;
+use super::{batch_rename, transfer};
 use crate::fs;
 
 /// A filesystem job, described with plain data.
@@ -17,6 +17,12 @@ pub enum Job {
     Rename {
         path: PathBuf,
         new_name: OsString,
+    },
+    /// Rename several entries of `folder`, given as old and new names. Use
+    /// [`plan_renames`](crate::batch::plan_renames) to make them.
+    BatchRename {
+        folder: PathBuf,
+        renames: Vec<(OsString, OsString)>,
     },
     /// Copy every source into the `destination` folder.
     Copy {
@@ -40,6 +46,7 @@ impl Job {
         match self {
             Self::CreateFolder { parent, name } => parent.join(name),
             Self::Rename { path, .. } => path.clone(),
+            Self::BatchRename { folder, .. } => folder.clone(),
             Self::Copy { destination, .. } | Self::Move { destination, .. } => destination.clone(),
             Self::Trash { paths } => paths.first().cloned().unwrap_or_default(),
         }
@@ -58,6 +65,9 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
     let result = match job {
         Job::CreateFolder { parent, name } => fs::create_dir(parent, name),
         Job::Rename { path, new_name } => fs::rename(path, new_name),
+        Job::BatchRename { folder, renames } => {
+            return batch_rename::rename_all(folder, renames, cancel, progress);
+        }
         Job::Copy {
             sources,
             destination,

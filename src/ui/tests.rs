@@ -430,6 +430,58 @@ fn properties_describe_the_selection_or_the_folder() {
     ui.window.destroy();
 }
 
+#[gtk::test]
+#[ignore = "needs a display"]
+fn several_items_are_renamed_only_as_previewed() {
+    let (tmp, a, _) = folders();
+    fs::write(a.join("three.txt"), "3").unwrap();
+    fs::write(a.join("1 .txt"), "in the way").unwrap();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = ui.panes.active_pane();
+    ui.go(&pane, &a);
+    for position in 1..4 {
+        pane.selection().select_item(position, false);
+    }
+    ui.run(Command::Rename);
+
+    let dialog = find_window("Rename 3 items").expect("the batch window");
+    let shows = |text: &str| find(&dialog, &|l: &gtk::Label| l.text() == text).is_some();
+    let button = || {
+        find(&dialog, &|b: &gtk::Button| {
+            b.label().as_deref() == Some("Rename")
+        })
+        .unwrap()
+    };
+    wait_for("the folder to be read", || shows("No name changes."));
+    assert!(!button().is_sensitive());
+
+    let kind = find(&dialog, &|_: &gtk::DropDown| true).unwrap();
+    kind.set_selected(1);
+    wait_for("the template", || {
+        find(&dialog, &|e: &gtk::Entry| e.text() == "{name} {n}").is_some()
+    });
+    let template = find(&dialog, &|e: &gtk::Entry| e.text() == "{name} {n}").unwrap();
+    template.set_text("{n} ");
+    wait_for("the collision", || {
+        shows("the name is already used in this folder")
+    });
+    assert!(!button().is_sensitive());
+    screenshot(&dialog, "batch-rename-problem.png");
+
+    template.set_text("item {n}");
+    wait_for("the preview", || shows("→ item 3.txt"));
+    screenshot(&dialog, "batch-rename.png");
+    assert!(a.join("one.txt").exists(), "a preview changes nothing");
+    button().emit_clicked();
+    wait_for("the renamed files", || {
+        pane.selected_count() == 3 && a.join("item 1.txt").exists()
+    });
+    // In list order: one, three, two.
+    assert_eq!(fs::read_to_string(a.join("item 2.txt")).unwrap(), "3");
+    assert_eq!(fs::read_to_string(a.join("item 3.txt")).unwrap(), "22");
+    assert_eq!(fs::read_to_string(a.join("1 .txt")).unwrap(), "in the way");
+}
+
 fn focused(ui: &TestWindow) -> gtk::Widget {
     gtk::prelude::GtkWindowExt::focus(&ui.window).expect("something has the focus")
 }

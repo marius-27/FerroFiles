@@ -117,7 +117,7 @@ impl Panes {
             .set_sensitive(idle && pane.selected_count() > 0);
         self.actions
             .rename
-            .set_sensitive(idle && pane.selected_count() == 1);
+            .set_sensitive(idle && pane.selected_count() > 0);
         self.actions
             .properties
             .set_sensitive(!pane.searching() && dir.is_some() && pane.selected_count() <= 1);
@@ -217,7 +217,7 @@ impl ActionBar {
                 "Move the selection to the other pane",
                 Command::Move,
             ),
-            (&rename, "Rename", Command::Rename),
+            (&rename, "Rename the selection", Command::Rename),
             (&new_folder, "New folder", Command::NewFolder),
             (
                 &trash,

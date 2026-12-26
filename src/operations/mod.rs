@@ -1,5 +1,6 @@
 //! Filesystem jobs that run outside the UI thread.
 
+mod batch_rename;
 mod execute;
 mod job;
 mod transfer;

@@ -36,7 +36,7 @@ field, such as the path field, are left to the field.
 | Alt+Up | Parent folder |
 | Alt+Left / Alt+Right | Back / forward |
 | Ctrl+R | Refresh |
-| F2 | Rename |
+| F2 | Rename; with several items selected, preview and rename them all |
 | F5 | Copy to the other pane |
 | F6 | Move to the other pane |
 | F7 | New folder |
