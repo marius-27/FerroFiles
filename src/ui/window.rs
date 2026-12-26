@@ -12,10 +12,10 @@ use super::pane_tabs::PaneTabs;
 use super::preferences;
 use super::progress_panel::ProgressPanel;
 use super::properties;
-use super::session;
 use super::set_accessible_name;
 use super::shortcuts::{self, Command};
 use super::{actions, compare};
+use super::{server, session};
 use ferrofiles::operations::JobHandle;
 use std::cell::RefCell;
 
@@ -388,11 +388,17 @@ pub(super) fn create(
         .build();
 
     let nav = NavButtons::new();
-    let (header, search, preferences_button) = header_bar(&nav);
+    let (header, search, preferences_button, server_button) = header_bar(&nav);
     window.set_titlebar(Some(&header));
     let (view, panes) = dual_pane_view(nav, dirs, preferences.value, session);
     window.set_child(Some(&view));
     connect_search(&search, &panes);
+    let weak = Rc::downgrade(&panes);
+    server_button.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            let _ = run_command(&panes, Command::Server);
+        }
+    });
     let weak = Rc::downgrade(&panes);
     preferences_button.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
@@ -493,6 +499,15 @@ pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagat
         }
         Command::EditPath => {
             panes.active_pane().edit_path();
+            return glib::Propagation::Stop;
+        }
+        Command::Server => {
+            let pane = panes.active_pane();
+            let parent = pane.widget().root().and_downcast::<gtk::Window>();
+            match server::default_options() {
+                Ok(options) => server::show(parent.as_ref(), panes, options),
+                Err(error) => pane.show_message(&format!("Cannot use SSH: {error}"), true),
+            }
             return glib::Propagation::Stop;
         }
         Command::Preferences => {
@@ -766,7 +781,7 @@ fn connect_search(search: &gtk::SearchEntry, panes: &Rc<Panes>) {
     });
 }
 
-fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Button) {
+fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Button, gtk::Button) {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ff-header");
 
@@ -801,6 +816,11 @@ fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Butto
     set_accessible_name(&preferences, "Preferences");
     preferences.add_css_class("flat");
     header.pack_end(&preferences);
+    let server = gtk::Button::from_icon_name("network-server-symbolic");
+    server.set_tooltip_text(Some(&with_key("Files on a server", Some(Command::Server))));
+    set_accessible_name(&server, "Files on a server");
+    server.add_css_class("flat");
+    header.pack_end(&server);
 
-    (header, search, preferences)
+    (header, search, preferences, server)
 }

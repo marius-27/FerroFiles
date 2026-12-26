@@ -15,6 +15,11 @@ binary=$(cargo test --locked --bin ferrofiles --no-run --message-format=json 2>/
     grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | tail -1)
 [ -x "$binary" ] || { echo "The tests do not build; see: cargo test --no-run" >&2; exit 1; }
 
+# The program that ssh runs to ask for passwords.
+FERROFILES_BINARY=$(cargo build --locked --bin ferrofiles --message-format=json 2>/dev/null |
+    grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | tail -1)
+export FERROFILES_BINARY
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -m 700 "$work/run"

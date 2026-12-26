@@ -610,6 +610,203 @@ fn archives_are_created_shown_and_extracted() {
     menu.popdown();
 }
 
+/// Settings for a real `sshd` that ssh runs directly, without a network,
+/// and that is already trusted. `None` if there is no sshd here.
+fn test_server(dir: &Path) -> Option<ferrofiles::remote::SshOptions> {
+    if !Path::new("/usr/bin/sshd").exists() {
+        return None;
+    }
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    for key in ["host", "user"] {
+        let status = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f", &path(key)])
+            .status();
+        assert!(status.unwrap().success());
+    }
+    let key = fs::read_to_string(path("host.pub")).unwrap();
+    fs::write(path("known"), format!("test-server {key}")).unwrap();
+    let config = format!(
+        "HostKey {}\nAuthorizedKeysFile {}\nPidFile none\nStrictModes no\nUsePAM no\n\
+         Subsystem sftp internal-sftp\n",
+        path("host"),
+        path("user.pub")
+    );
+    fs::write(path("sshd_config"), config).unwrap();
+    let mut arguments: Vec<std::ffi::OsString> = vec!["-F".into(), "none".into()];
+    for option in [
+        format!("ProxyCommand=/usr/bin/sshd -i -f {}", path("sshd_config")),
+        format!("UserKnownHostsFile={}", path("known")),
+        format!("IdentityFile={}", path("user")),
+        "IdentitiesOnly=yes".into(),
+        "IdentityAgent=none".into(),
+    ] {
+        arguments.extend(["-o".into(), option.into()]);
+    }
+    Some(ferrofiles::remote::SshOptions {
+        askpass: "/bin/false".into(),
+        arguments,
+    })
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn files_travel_to_and_from_a_server() {
+    let (tmp, a, b) = folders();
+    let keys = tmp.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let Some(options) = test_server(&keys) else {
+        eprintln!("skipped: no sshd");
+        return;
+    };
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = ui.panes.active_pane();
+    ui.go(&pane, &a);
+    super::server::show(Some(ui.window.upcast_ref()), &ui.panes, options);
+    let window = find_window("Files on a server").expect("the server window");
+    let button = |label: &str| {
+        find(&window, &|b: &gtk::Button| {
+            b.label().as_deref() == Some(label)
+        })
+        .unwrap()
+    };
+    let shows = |text: &str| find(&window, &|l: &gtk::Label| l.text().contains(text)).is_some();
+    let address: gtk::Entry = find(&window, &|_| true).unwrap();
+    assert!(!button("Download").is_sensitive());
+
+    address.set_text("not a server");
+    button("Connect").emit_clicked();
+    assert!(shows("Write the server as"));
+    address.set_text("test-server");
+    button("Connect").emit_clicked();
+    wait_for("the connection", || {
+        find(&window, &|b: &gtk::Button| {
+            b.label().as_deref() == Some("Disconnect")
+        })
+        .is_some()
+    });
+
+    // From the home folder to the one of the test, like a user would: up to
+    // the root, then down.
+    let up = find(&window, &|b: &gtk::Button| {
+        b.icon_name().as_deref() == Some("go-up-symbolic")
+    })
+    .unwrap();
+    while up.is_sensitive() {
+        up.emit_clicked();
+        wait_for("the parent folder", || button("Disconnect").is_sensitive());
+    }
+    let view: gtk::ColumnView = find(&window, &|_| true).unwrap();
+    let files = view.model().and_downcast::<gtk::MultiSelection>().unwrap();
+    let position = |name: &str| {
+        (0..files.n_items()).find(|&position| {
+            let item = files.item(position).and_downcast::<glib::BoxedAnyObject>();
+            let item = item.unwrap();
+            let entry = item.borrow::<ferrofiles::remote::RemoteEntry>();
+            entry.path.display_name() == name
+        })
+    };
+    for part in b.iter().skip(1) {
+        let name = part.to_str().unwrap();
+        let place = position(name).unwrap_or_else(|| panic!("{name} is not listed"));
+        view.emit_by_name::<()>("activate", &[&place]);
+        wait_for("the folder", || button("Disconnect").is_sensitive());
+    }
+    assert!(shows(b.to_str().unwrap()));
+
+    pane.selection().select_all();
+    // The window notices the new selection when it is used again.
+    up.grab_focus();
+    window.notify("is-active");
+    button("Upload").emit_clicked();
+    wait_for("the upload", || shows("Uploaded 2 of 2 items."));
+    assert_eq!(fs::read_to_string(b.join("two.txt")).unwrap(), "22");
+
+    fs::remove_file(a.join("one.txt")).unwrap();
+    files.select_item(position("one.txt").unwrap(), true);
+    screenshot(&window, "server.png");
+    button("Download").emit_clicked();
+    wait_for("the download", || {
+        shows("Downloaded 1 of 1 item.") && pane.selected_paths() == [a.join("one.txt")].into()
+    });
+    button("Download").emit_clicked();
+    wait_for("the refusal", || shows("already exists"));
+    button("Disconnect").emit_clicked();
+    assert!(!button("Upload").is_sensitive());
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn unknown_servers_and_passphrases_are_asked_about() {
+    let (tmp, _, _) = folders();
+    let keys = tmp.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let binary = std::env::var_os("FERROFILES_BINARY");
+    let (Some(mut options), Some(binary)) = (test_server(&keys), binary) else {
+        eprintln!("skipped: no sshd, or not run by scripts/ui-tests.sh");
+        return;
+    };
+    options.askpass = binary.into();
+    fs::remove_file(keys.join("known")).unwrap();
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-p", "-P", "", "-N", "open sesame", "-f"])
+        .arg(keys.join("user"))
+        .stdout(std::process::Stdio::null())
+        .status();
+    assert!(status.unwrap().success());
+
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    super::server::show(Some(ui.window.upcast_ref()), &ui.panes, options);
+    let window = find_window("Files on a server").unwrap();
+    let press = |window: &gtk::Window, label: &str| {
+        let button = find(window, &|b: &gtk::Button| {
+            b.label().as_deref() == Some(label)
+        });
+        button.expect(label).emit_clicked();
+    };
+    let shows = |window: &gtk::Window, text: &str| {
+        find(window, &|l: &gtk::Label| l.text().contains(text)).is_some()
+    };
+    let address: gtk::Entry = find(&window, &|_| true).unwrap();
+    address.set_text("test-server");
+
+    // Closing the question means no.
+    press(&window, "Connect");
+    wait_for("the question", || find_window("Unknown server").is_some());
+    let question = find_window("Unknown server").unwrap();
+    wait_for("its text", || shows(&question, "SHA256:"));
+    screenshot(&question, "trust.png");
+    question.close();
+    wait_for("the refusal", || shows(&window, "key was not accepted"));
+    assert!(!keys.join("known").exists());
+
+    // Cancelling the attempt also closes the question.
+    press(&window, "Connect");
+    wait_for("the question", || find_window("Unknown server").is_some());
+    press(&window, "Cancel");
+    wait_for("the end", || {
+        find_window("Unknown server").is_none() && shows(&window, "Cancelled")
+    });
+
+    press(&window, "Connect");
+    wait_for("the question", || find_window("Unknown server").is_some());
+    press(&find_window("Unknown server").unwrap(), "Trust and Connect");
+    wait_for("the passphrase", || find_window("Log in").is_some());
+    let login = find_window("Log in").unwrap();
+    wait_for("its text", || shows(&login, "passphrase"));
+    screenshot(&login, "login.png");
+    let field: gtk::PasswordEntry = find(&login, &|_| true).unwrap();
+    field.set_text("open sesame");
+    press(&login, "Log In");
+    wait_for("the connection", || {
+        find(&window, &|b: &gtk::Button| {
+            b.label().as_deref() == Some("Disconnect")
+        })
+        .is_some()
+    });
+    window.destroy();
+}
+
 fn focused(ui: &TestWindow) -> gtk::Widget {
     gtk::prelude::GtkWindowExt::focus(&ui.window).expect("something has the focus")
 }

@@ -94,7 +94,7 @@ fn extract(
 }
 
 /// A new, empty folder in `folder` that only the user can enter.
-fn create_staging(folder: &Path) -> Step<PathBuf> {
+pub(crate) fn create_staging(folder: &Path) -> Step<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     for _ in 0..16 {
         let number = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -239,7 +239,7 @@ fn write_file(
 }
 
 /// Gives the finished folder its final name without replacing anything.
-fn publish_folder(staging: &Path, target: &Path) -> Step<()> {
+pub(crate) fn publish_folder(staging: &Path, target: &Path) -> Step<()> {
     // Like any new folder, instead of private.
     fs::set_permissions(staging, Permissions::from_mode(0o755)).map_err(io_failure(staging))?;
     match rename_noreplace(staging, target) {
