@@ -1,6 +1,6 @@
 [package]
 name = "ferrofiles"
-version = "0.2.1"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/marius-27/FerroFiles"
