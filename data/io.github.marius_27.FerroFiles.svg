@@ -1,24 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#a4532f"/>
-      <stop offset="1" stop-color="#8a4325"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#343e4c"/>
+      <stop offset="1" stop-color="#161b22"/>
     </linearGradient>
-    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#e08a62"/>
-      <stop offset="1" stop-color="#c8714a"/>
+    <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ee9c72"/>
+      <stop offset="1" stop-color="#c2643b"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9edf2"/>
+      <stop offset="1" stop-color="#9fabb9"/>
     </linearGradient>
   </defs>
-  <!-- folder: back with its tab, then two panes in front -->
-  <path fill="url(#back)" d="M18 20h30a8 8 0 0 1 6.4 3.2L60 31h50a8 8 0 0 1 8 8v61a8 8 0 0 1-8 8H18a8 8 0 0 1-8-8V28a8 8 0 0 1 8-8z"/>
-  <rect x="10" y="42" width="108" height="68" rx="8" fill="url(#front)"/>
-  <rect x="18" y="50" width="43" height="52" rx="4" fill="#1f252e"/>
-  <rect x="67" y="50" width="43" height="52" rx="4" fill="#1f252e"/>
-  <g fill="#e6e8eb">
-    <rect x="24" y="58" width="31" height="5" rx="2.5"/>
-    <rect x="24" y="82" width="22" height="5" rx="2.5"/>
-    <rect x="73" y="58" width="24" height="5" rx="2.5"/>
-    <rect x="73" y="70" width="31" height="5" rx="2.5"/>
-  </g>
-  <rect x="24" y="70" width="31" height="5" rx="2.5" fill="#e08a62"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#tile)"/>
+  <rect x="9" y="9" width="110" height="110" rx="25" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>
+  <!-- the back of the folder, with its tab -->
+  <path fill="#8f4526" d="M32 32h20a6 6 0 0 1 4.7 2.3L61 40h35a8 8 0 0 1 8 8v40a8 8 0 0 1-8 8H32a8 8 0 0 1-8-8V40a8 8 0 0 1 8-8z"/>
+  <!-- the front, split into two panes -->
+  <path fill="url(#copper)" d="M28 50h33v46H32a8 8 0 0 1-8-8V54a4 4 0 0 1 4-4z"/>
+  <path fill="url(#steel)" d="M67 50h33a4 4 0 0 1 4 4v34a8 8 0 0 1-8 8H67z"/>
+  <!-- from one pane to the other -->
+  <path fill="none" stroke="#161b22" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M40 73h47M76 61l12 12-12 12"/>
 </svg>
