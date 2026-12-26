@@ -2,10 +2,11 @@
 //! Folder, history, selection and search belong to the tab, so tabs are
 //! independent. A side always has at least one tab.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use ferrofiles::model::ViewOptions;
 use gtk::prelude::*;
 
 use super::pane::FilePane;
@@ -27,12 +28,14 @@ struct Inner {
     notebook: gtk::Notebook,
     /// In opening order; the notebook knows the order on screen.
     tabs: RefCell<Vec<Tab>>,
+    /// How tabs opened from now on show their folder.
+    new_tab_view: Cell<ViewOptions>,
     /// Called when a tab changes in any way or another one is shown.
     on_changed: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
 impl PaneTabs {
-    pub fn new(dir: &Path) -> Self {
+    pub fn new(dir: &Path, view: ViewOptions) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("ff-pane");
 
@@ -60,6 +63,7 @@ impl PaneTabs {
                 root,
                 notebook,
                 tabs: RefCell::default(),
+                new_tab_view: Cell::new(view),
                 on_changed: RefCell::default(),
             }),
         };
@@ -92,6 +96,10 @@ impl PaneTabs {
 
     pub fn connect_changed(&self, callback: impl Fn() + 'static) {
         self.inner.on_changed.borrow_mut().push(Box::new(callback));
+    }
+
+    pub fn set_new_tab_view(&self, view: ViewOptions) {
+        self.inner.new_tab_view.set(view);
     }
 
     pub fn set_active(&self, active: bool) {
@@ -150,7 +158,7 @@ impl PaneTabs {
     }
 
     fn add_tab(&self, dir: &Path) -> u32 {
-        let pane = FilePane::new(dir);
+        let pane = FilePane::new(dir, self.inner.new_tab_view.get());
 
         let title = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)

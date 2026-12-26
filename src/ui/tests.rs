@@ -12,9 +12,12 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use tempfile::TempDir;
 
+use ferrofiles::config::Preferences;
+use ferrofiles::model::{SortDirection, SortKey, SortOrder, ViewOptions};
+
 use super::pane::FilePane;
 use super::shortcuts::Command;
-use super::window::{self, Panes};
+use super::window::{self, Panes, SettingsDirs};
 
 /// Runs the main loop until `done`, or fails after a few seconds.
 fn wait_for(what: &str, done: impl Fn() -> bool) {
@@ -28,17 +31,34 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     }
 }
 
+/// One application for all tests: GTK runs them on the same thread, and
+/// only one without an ID can be registered.
+fn test_app() -> gtk::Application {
+    thread_local! {
+        static APP: gtk::Application = {
+            let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+            app.register(None::<&gio::Cancellable>).unwrap();
+            app
+        };
+    }
+    APP.with(Clone::clone)
+}
+
 struct TestWindow {
     window: gtk::ApplicationWindow,
     panes: Rc<Panes>,
 }
 
 impl TestWindow {
-    fn open() -> Self {
+    fn open(settings: &Path) -> Self {
         super::load_css();
-        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-        app.register(None::<&gio::Cancellable>).unwrap();
-        let (window, panes) = window::create(&app);
+        let app = test_app();
+        let (window, panes) = window::create(
+            &app,
+            SettingsDirs {
+                config: settings.join("config"),
+            },
+        );
         window.present();
         wait_for("the first folders", || {
             window.is_mapped() && panes.all_panes().iter().all(|p| p.dir().is_some())
@@ -56,25 +76,29 @@ impl TestWindow {
     }
 
     fn screenshot(&self, name: &str) {
-        let Some(folder) = std::env::var_os("FERROFILES_SHOTS") else {
-            return;
-        };
-        // Let animations and icon loading finish.
-        let until = Instant::now() + Duration::from_millis(400);
-        wait_for("drawing", || Instant::now() > until);
-        let (width, height) = (self.window.width(), self.window.height());
-        let snapshot = gtk::Snapshot::new();
-        gtk::WidgetPaintable::new(Some(&self.window)).snapshot(
-            &snapshot,
-            f64::from(width),
-            f64::from(height),
-        );
-        let node = snapshot.to_node().expect("something drawn");
-        let texture = self.window.renderer().unwrap().render_texture(node, None);
-        texture
-            .save_to_png(PathBuf::from(folder).join(name))
-            .unwrap();
+        screenshot(self.window.upcast_ref(), name);
     }
+}
+
+/// Saves a picture of `window` if `FERROFILES_SHOTS` is set.
+fn screenshot(window: &gtk::Window, name: &str) {
+    let Some(folder) = std::env::var_os("FERROFILES_SHOTS") else {
+        return;
+    };
+    // Let animations and icon loading finish.
+    let until = Instant::now() + Duration::from_millis(400);
+    wait_for("drawing", || Instant::now() > until);
+    let snapshot = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(window)).snapshot(
+        &snapshot,
+        f64::from(window.width()),
+        f64::from(window.height()),
+    );
+    let node = snapshot.to_node().expect("something drawn");
+    let texture = window.renderer().unwrap().render_texture(node, None);
+    texture
+        .save_to_png(PathBuf::from(folder).join(name))
+        .unwrap();
 }
 
 fn folders() -> (TempDir, PathBuf, PathBuf) {
@@ -91,7 +115,7 @@ fn folders() -> (TempDir, PathBuf, PathBuf) {
 #[ignore = "needs a display"]
 fn tabs_are_independent() {
     let (tmp, a, b) = folders();
-    let ui = TestWindow::open();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
     let side = ui.panes.active_side().clone();
     let first = side.current();
     ui.go(&first, &a);
@@ -137,5 +161,46 @@ fn tabs_are_independent() {
     let weak = second.downgrade();
     drop(second);
     wait_for("the closed tab to be freed", || weak.upgrade().is_none());
+    ui.window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn preferences_apply_to_new_tabs_and_next_start() {
+    let (tmp, a, _) = folders();
+    fs::write(a.join(".hidden"), "").unwrap();
+    let settings = tmp.path().join("settings");
+    let ui = TestWindow::open(&settings);
+    ui.go(&ui.panes.active_pane(), &a);
+
+    let sort = SortOrder::new(SortKey::Size, SortDirection::Descending);
+    ui.panes.set_preferences(Preferences {
+        new_tabs: ViewOptions {
+            show_hidden: true,
+            sort,
+        },
+    });
+    let old = ui.panes.active_pane();
+    assert!(old.summary().starts_with('2'), "open tabs keep their view");
+    ui.run(Command::NewTab);
+    let new = ui.panes.active_pane();
+    wait_for("hidden files", || new.summary().starts_with('3'));
+    new.selection().select_item(0, true);
+    assert_eq!(new.selected_entries()[0].path, a.join("two.txt"));
+    ui.window.destroy();
+
+    let ui = TestWindow::open(&settings);
+    assert_eq!(ui.panes.preferences.get().new_tabs.sort, sort);
+    ui.run(Command::Preferences);
+    let dialog = || {
+        gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|window| window.downcast::<gtk::Window>().ok())
+            .find(|window| window.title().as_deref() == Some("Preferences"))
+    };
+    wait_for("the dialog", || dialog().is_some_and(|w| w.is_mapped()));
+    screenshot(&dialog().unwrap(), "preferences.png");
+    ui.screenshot("restarted.png");
+    dialog().unwrap().destroy();
     ui.window.destroy();
 }

@@ -1,6 +1,8 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use ferrofiles::config::{self, Preferences};
 use ferrofiles::format::format_size;
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -8,6 +10,7 @@ use gtk::{gio, glib};
 use super::actions;
 use super::pane::FilePane;
 use super::pane_tabs::PaneTabs;
+use super::preferences;
 use super::progress_panel::ProgressPanel;
 use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
@@ -26,6 +29,23 @@ pub(super) struct Panes {
     busy: Cell<bool>,
     /// The running job, so it can be cancelled.
     pub(super) job: RefCell<Option<JobHandle>>,
+    dirs: SettingsDirs,
+    pub(super) preferences: Cell<Preferences>,
+}
+
+/// Where settings are kept.
+#[derive(Clone)]
+pub(super) struct SettingsDirs {
+    pub(super) config: PathBuf,
+}
+
+impl SettingsDirs {
+    /// The user's XDG folders, e.g. `~/.config/ferrofiles`.
+    fn user() -> Self {
+        Self {
+            config: glib::user_config_dir().join("ferrofiles"),
+        }
+    }
 }
 
 impl Panes {
@@ -48,6 +68,19 @@ impl Panes {
     /// The panes of every tab on both sides.
     pub(super) fn all_panes(&self) -> Vec<FilePane> {
         self.sides.iter().flat_map(PaneTabs::panes).collect()
+    }
+
+    /// Applies the preferences to tabs opened from now on and saves them.
+    pub(super) fn set_preferences(&self, new: Preferences) {
+        self.preferences.set(new);
+        for side in &self.sides {
+            side.set_new_tab_view(new.new_tabs);
+        }
+        let path = self.dirs.config.join(Preferences::FILE_NAME);
+        if let Err(error) = config::save(&path, &new) {
+            self.active_pane()
+                .show_message(&format!("Could not save the preferences: {error}"), true);
+        }
     }
 
     pub(super) fn set_busy(&self, busy: bool) {
@@ -241,11 +274,15 @@ fn free_space_label(dir: &std::path::Path) -> String {
 
 /// Builds and presents the main window.
 pub fn build(app: &gtk::Application) {
-    let (window, _) = create(app);
+    let (window, _) = create(app, SettingsDirs::user());
     window.present();
 }
 
-pub(super) fn create(app: &gtk::Application) -> (gtk::ApplicationWindow, Rc<Panes>) {
+pub(super) fn create(
+    app: &gtk::Application,
+    dirs: SettingsDirs,
+) -> (gtk::ApplicationWindow, Rc<Panes>) {
+    let preferences = config::load::<Preferences>(&dirs.config.join(Preferences::FILE_NAME));
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("FerroFiles")
@@ -254,11 +291,21 @@ pub(super) fn create(app: &gtk::Application) -> (gtk::ApplicationWindow, Rc<Pane
         .build();
 
     let nav = NavButtons::new();
-    let (header, search) = header_bar(&nav);
+    let (header, search, preferences_button) = header_bar(&nav);
     window.set_titlebar(Some(&header));
-    let (view, panes) = dual_pane_view(nav);
+    let (view, panes) = dual_pane_view(nav, dirs, preferences.value);
     window.set_child(Some(&view));
     connect_search(&search, &panes);
+    let weak = Rc::downgrade(&panes);
+    preferences_button.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            run_command(&panes, Command::Preferences);
+        }
+    });
+    if let Some(problem) = preferences.problem {
+        let message = format!("Using default preferences: {problem}");
+        panes.active_pane().show_message(&message, true);
+    }
     install_shortcuts(&window, &panes, &search);
     (window, panes)
 }
@@ -304,7 +351,7 @@ fn install_shortcuts(
     window.add_controller(controller);
 }
 
-pub(super) fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
+pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagation {
     let button = match command {
         Command::SwitchPane => {
             let other = 1 - panes.active.get();
@@ -326,6 +373,16 @@ pub(super) fn run_command(panes: &Panes, command: Command) -> glib::Propagation 
         }
         Command::PreviousTab => {
             panes.active_side().cycle(-1);
+            return glib::Propagation::Stop;
+        }
+        Command::Preferences => {
+            let parent = panes.active_side().widget().root().and_downcast();
+            let weak = Rc::downgrade(panes);
+            preferences::show(parent.as_ref(), panes.preferences.get(), move |new| {
+                if let Some(panes) = weak.upgrade() {
+                    panes.set_preferences(new);
+                }
+            });
             return glib::Propagation::Stop;
         }
         Command::Cancel => {
@@ -364,14 +421,18 @@ pub(super) fn run_command(panes: &Panes, command: Command) -> glib::Propagation 
     }
 }
 
-fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
+fn dual_pane_view(
+    nav: NavButtons,
+    dirs: SettingsDirs,
+    preferences: Preferences,
+) -> (gtk::Box, Rc<Panes>) {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
         .unwrap_or_else(|| home.clone());
 
     let panes = Rc::new(Panes {
-        sides: [PaneTabs::new(&home), PaneTabs::new(&right_dir)],
+        sides: [&home, &right_dir].map(|dir| PaneTabs::new(dir, preferences.new_tabs)),
         active: Cell::new(0),
         nav,
         actions: ActionBar::new(),
@@ -379,6 +440,8 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
         status: StatusBar::new(),
         busy: Cell::new(false),
         job: RefCell::default(),
+        dirs,
+        preferences: Cell::new(preferences),
     });
 
     // Cancel asks the worker to stop at its next check; it still reports
@@ -543,7 +606,7 @@ fn connect_search(search: &gtk::SearchEntry, panes: &Rc<Panes>) {
     });
 }
 
-fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry) {
+fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Button) {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ff-header");
 
@@ -572,5 +635,10 @@ fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry) {
     search.add_css_class("ff-search");
     header.set_title_widget(Some(&search));
 
-    (header, search)
+    let preferences = gtk::Button::from_icon_name("preferences-system-symbolic");
+    preferences.set_tooltip_text(Some(&with_key("Preferences", Some(Command::Preferences))));
+    preferences.add_css_class("flat");
+    header.pack_end(&preferences);
+
+    (header, search, preferences)
 }

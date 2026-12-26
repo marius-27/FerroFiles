@@ -10,6 +10,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Two independent panes with breadcrumbs, typed paths (`~` works), back/forward
   history, sorting by name, size, date or type, and a hidden-files toggle.
 - Independent tabs in each pane, each with its own folder and history.
+- Preferences for new tabs (hidden files, sorting).
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
 - Long copies and moves show progress and can be cancelled.
@@ -35,6 +36,7 @@ field, such as the path field, are left to the field.
 | Delete | Move to the trash (with confirmation) |
 | Ctrl+T / Ctrl+W | New tab with the same folder / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
+| Ctrl+, | Preferences |
 | Ctrl+F | Search (type, then Enter) |
 | Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |
 
@@ -51,6 +53,13 @@ Mouse back/forward side buttons also work in each pane.
   itself is refused.
 - The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
   trash, the operation fails and the files stay where they are.
+
+## Settings
+
+Preferences are saved in `~/.config/ferrofiles/config.toml` (or under
+`$XDG_CONFIG_HOME`). A missing file means default settings. An invalid file is
+ignored with a message; it is kept as `config.toml.invalid` when new
+preferences are saved.
 
 ## Known limitations (0.1.0)
 

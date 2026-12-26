@@ -6,6 +6,7 @@ mod name_dialog;
 mod pane;
 mod pane_tabs;
 mod path_bar;
+mod preferences;
 mod progress_panel;
 mod search_view;
 mod shortcuts;

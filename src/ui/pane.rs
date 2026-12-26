@@ -8,7 +8,7 @@ use ferrofiles::format::selection_summary;
 use ferrofiles::fs::{DirListing, FsError, list_dir};
 use ferrofiles::model::{
     EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
-    SortKey, SortOrder, positions_of, visible_entries,
+    SortKey, SortOrder, ViewOptions, positions_of, visible_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -74,13 +74,13 @@ struct Inner {
 }
 
 impl FilePane {
-    pub fn new(dir: &Path) -> Self {
+    pub fn new(dir: &Path, view: ViewOptions) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
         let store = gio::ListStore::new::<FileObject>();
         // Click selects one entry, Ctrl+click toggles, Shift+click selects a range.
         let selection = gtk::MultiSelection::new(Some(store.clone()));
-        let column_view = file_columns(&selection);
+        let column_view = file_columns(&selection, view.sort);
 
         let list = gtk::ScrolledWindow::builder()
             .vexpand(true)
@@ -133,8 +133,8 @@ impl FilePane {
                 column_view: column_view.clone(),
                 state: RefCell::new(PaneState::new()),
                 entries: RefCell::default(),
-                sort: Cell::new(SortOrder::default()),
-                show_hidden: Cell::new(false),
+                sort: Cell::new(view.sort),
+                show_hidden: Cell::new(view.show_hidden),
                 empty_title,
                 pending_select: RefCell::default(),
                 pending_message: RefCell::default(),
@@ -154,6 +154,7 @@ impl FilePane {
         let hidden_toggle = gtk::ToggleButton::builder()
             .icon_name("view-reveal-symbolic")
             .tooltip_text("Show hidden files")
+            .active(view.show_hidden)
             .build();
         hidden_toggle.add_css_class("flat");
         hidden_toggle.add_css_class("ff-path-edit");
@@ -699,7 +700,7 @@ fn status_page(icon: &str, title: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
     (page, title, detail)
 }
 
-fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
+fn file_columns(selection: &impl IsA<gtk::SelectionModel>, sort: SortOrder) -> gtk::ColumnView {
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("ff-file-list");
     view.set_vexpand(true);
@@ -732,7 +733,16 @@ fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
         view.append_column(&column);
     }
 
-    view.sort_by_column(Some(&name), gtk::SortType::Ascending);
+    let sorted = view
+        .columns()
+        .iter::<gtk::ColumnViewColumn>()
+        .flatten()
+        .find(|column| column.id().and_then(|id| sort_key_from_id(&id)) == Some(sort.key));
+    let direction = match sort.direction {
+        SortDirection::Ascending => gtk::SortType::Ascending,
+        SortDirection::Descending => gtk::SortType::Descending,
+    };
+    view.sort_by_column(sorted.as_ref(), direction);
     view
 }
 
