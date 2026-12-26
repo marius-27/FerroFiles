@@ -13,11 +13,12 @@
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use rustix::fs::OFlags;
 use rustix::io::Errno;
 
 use super::job::{CancelToken, JobReport, Outcome, Progress};
@@ -99,10 +100,29 @@ impl<'a> Meter<'a> {
     }
 }
 
+/// Opens a regular file for reading. It was one when it was measured, but
+/// may have been replaced since: a link is not followed, and a pipe is
+/// refused instead of waiting for somebody to write to it.
+fn open_source(source: &Path) -> Step<(File, fs::Metadata)> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let input = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(source)
+        .map_err(io_failure(source))?;
+    let metadata = input.metadata().map_err(io_failure(source))?;
+    if !metadata.is_file() {
+        return Err(Stop::Failed(FsError::Unsupported {
+            path: source.to_path_buf(),
+            what: "copying special files (sockets, pipes, devices)",
+        }));
+    }
+    Ok((input, metadata))
+}
+
 /// Copies the regular file `source` to `target`, which must not exist.
 pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> Step<()> {
-    let mut input = File::open(source).map_err(io_failure(source))?;
-    let metadata = input.metadata().map_err(io_failure(source))?;
+    let (mut input, metadata) = open_source(source)?;
     let folder = target.parent().ok_or_else(|| {
         Stop::Failed(FsError::Unsupported {
             path: target.to_path_buf(),
@@ -219,12 +239,33 @@ fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
     }))
 }
 
+/// Identifies the content a file had when it was measured. The change time
+/// is left out: removing another hard link to the file updates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Version {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl Version {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+}
+
 /// One thing to create at the destination, relative to the copied root
 /// (an empty `relative` path is the root itself).
 #[derive(Debug)]
 enum Item {
     Folder { relative: PathBuf, mode: u32 },
-    File { relative: PathBuf, size: u64 },
+    File { relative: PathBuf, version: Version },
     Link { relative: PathBuf, target: PathBuf },
 }
 
@@ -308,7 +349,7 @@ fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
             plan.bytes = plan.bytes.saturating_add(metadata.len());
             plan.items.push(Item::File {
                 relative,
-                size: metadata.len(),
+                version: Version::of(&metadata),
             });
         } else if kind.is_dir() {
             let mut children = Vec::new();
@@ -541,6 +582,7 @@ pub fn move_entries(
         }
         let result = copy_plan(plan, &mut meter)
             .and_then(|()| verify_copy(plan))
+            .and_then(|()| verify_source(plan))
             .and_then(|()| remove_source(plan));
         meter.emit(&plan.source, true);
         match result {
@@ -579,8 +621,8 @@ fn verify_copy(plan: &Plan) -> Step<()> {
     for item in &plan.items {
         let ok = match item {
             Item::Folder { relative, .. } => join(&plan.target, relative).is_dir(),
-            Item::File { relative, size } => fs::symlink_metadata(join(&plan.target, relative))
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == *size),
+            Item::File { relative, version } => fs::symlink_metadata(join(&plan.target, relative))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == version.size),
             Item::Link { relative, target } => {
                 fs::read_link(join(&plan.target, relative)).is_ok_and(|link| link == *target)
             }
@@ -594,6 +636,26 @@ fn verify_copy(plan: &Plan) -> Step<()> {
     Ok(())
 }
 
+/// Refuses to remove a source that changed after it was measured: the copy
+/// may lack the change, so both are kept.
+fn verify_source(plan: &Plan) -> Step<()> {
+    for item in &plan.items {
+        if let Item::File { relative, version } = item {
+            check_unchanged(&join(&plan.source, relative), version)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_unchanged(path: &Path, version: &Version) -> Step<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if Version::of(&metadata) == *version => Ok(()),
+        _ => Err(Stop::Failed(FsError::SourceChanged {
+            path: path.to_path_buf(),
+        })),
+    }
+}
+
 /// Removes exactly the planned items from the source, deepest first.
 /// Folders are removed only if empty, so anything added to the source
 /// after planning is kept (and reported).
@@ -604,6 +666,10 @@ fn remove_source(plan: &Plan) -> Step<()> {
             Item::File { relative, .. } | Item::Link { relative, .. } => (relative, false),
         };
         let path = join(&plan.source, relative);
+        if let Item::File { version, .. } = item {
+            // Again, right before removing it: others may have taken a while.
+            check_unchanged(&path, version)?;
+        }
         let removed = if is_folder {
             fs::remove_dir(&path)
         } else {
