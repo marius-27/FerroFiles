@@ -85,8 +85,8 @@ history is not saved. Only the first window restores and saves its tabs.
   keep permissions). They do **not** keep ownership, extended attributes or
   ACLs. Hard links become separate files. Sockets, pipes and device files are
   not copied.
-- **Moves between disks** check that every copied file has the expected size
-  before removing the source. They do not compare contents byte by byte.
+- **Moves between disks** check that every copied file has the expected size,
+  and that the source has not changed since, before removing the source. They do not compare contents byte by byte.
 - **Trash** works only where the filesystem supports it (the home disk and
   most removable drives). Elsewhere the operation is refused.
 - **Properties are read-only:** permissions and ownership cannot be changed,
@@ -137,11 +137,47 @@ touched. `tests/mvp_scenario.rs` runs the whole MVP workflow through the
 same jobs the UI uses.
 
 A few tests drive the real window. They need a display, so they are skipped
-unless asked for (windows open briefly):
+unless asked for. This runs them in a virtual desktop session that does not
+touch yours (needs KWin); see the script for X11, high-DPI and theme options:
 
 ```sh
-cargo test --bin ferrofiles -- --ignored --test-threads=1
+scripts/ui-tests.sh
 ```
+
+One test fills up a disk. Give it a small one of its own:
+
+```sh
+cargo test --test reliability --no-run   # prints the path of the test program
+unshare -Urm sh -c 'mount -t tmpfs -o size=8m tmpfs /mnt &&
+  FERROFILES_SMALL_DISK=/mnt <test program> --ignored'
+```
+
+## Performance
+
+Measured on one computer (btrfs SSD, release build), to compare changes with:
+
+| | 1,000 | 10,000 | 100,000 files |
+| --- | --- | --- | --- |
+| Read a folder | 1 ms | 12 ms | 127 ms |
+| Sort by name | 0.7 ms | 9 ms | 150 ms |
+| Open in the window, until shown | 43 ms | 63 ms | 390 ms |
+
+Copying a folder of 2,000 small files takes about 0.4 s. Many loose files
+selected together are slower, about 1.5 ms each, because each one is written
+safely to the disk on its own. The first window drawn after
+installation can take a second longer while the graphics driver prepares.
+
+```sh
+cargo test --release --test performance -- --ignored --nocapture
+```
+
+## Tested environments
+
+The window tests pass with GTK 4.24 in a virtual KWin session: Wayland, X11
+(through Xwayland), 200% scale, and with GTK's light theme or KDE's Breeze set
+for the desktop. **Not tested:** GNOME and other desktops, fractional scaling,
+several monitors, touch screens, right-to-left languages, screen readers, and
+network drives.
 
 ## Manual smoke test
 

@@ -33,6 +33,11 @@ pub enum FsError {
     #[error("the copy at {} does not match the original; the original was kept", path.display())]
     VerificationFailed { path: PathBuf },
 
+    /// Something changed the source while it was being moved, so it was not
+    /// removed: the copy may lack the change.
+    #[error("{} changed while it was being moved; both the original and the copy were kept", path.display())]
+    SourceChanged { path: PathBuf },
+
     /// A move copied everything, but the original could not be fully removed.
     #[error("moved a copy, but {} could not be removed: {source}", path.display())]
     SourceNotRemoved {
@@ -83,6 +88,7 @@ impl FsError {
             | Self::DestinationInsideSource { folder: path, .. }
             | Self::Unsupported { path, .. }
             | Self::VerificationFailed { path }
+            | Self::SourceChanged { path }
             | Self::SourceNotRemoved { path, .. }
             | Self::Io { path, .. } => path,
             Self::InvalidName { name, .. } => Path::new(name),

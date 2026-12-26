@@ -13,15 +13,29 @@
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use rustix::fs::OFlags;
 use rustix::io::Errno;
 
 use super::job::{CancelToken, JobReport, Outcome, Progress};
 use crate::fs::{FsError, rename_noreplace};
+
+/// Waiting for the disk after every file is slow, about 1.5 ms each on an
+/// SSD. With more files than this, the disk is synced once at the end.
+const MAX_SYNCED_FILES: usize = 4;
+
+/// When copied data is forced to the disk. It always is before the copy is
+/// reported as done, and so before a move removes the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sync {
+    EachFile,
+    /// The caller syncs the whole filesystem after the last file.
+    AtTheEnd,
+}
 
 const CHUNK_SIZE: usize = 1024 * 1024;
 /// Progress is reported at most this often, so the UI is not flooded.
@@ -99,10 +113,34 @@ impl<'a> Meter<'a> {
     }
 }
 
-/// Copies the regular file `source` to `target`, which must not exist.
-pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> Step<()> {
-    let mut input = File::open(source).map_err(io_failure(source))?;
+/// Opens a regular file for reading. It was one when it was measured, but
+/// may have been replaced since: a link is not followed, and a pipe is
+/// refused instead of waiting for somebody to write to it.
+fn open_source(source: &Path) -> Step<File> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let input = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(source)
+        .map_err(io_failure(source))?;
     let metadata = input.metadata().map_err(io_failure(source))?;
+    if !metadata.is_file() {
+        return Err(Stop::Failed(FsError::Unsupported {
+            path: source.to_path_buf(),
+            what: "copying special files (sockets, pipes, devices)",
+        }));
+    }
+    Ok(input)
+}
+
+/// Copies the regular file `source` to `target`, which must not exist.
+pub(crate) fn copy_file(
+    source: &Path,
+    target: &Path,
+    sync: Sync,
+    meter: &mut Meter<'_>,
+) -> Step<()> {
+    let mut input = open_source(source)?;
     let folder = target.parent().ok_or_else(|| {
         Stop::Failed(FsError::Unsupported {
             path: target.to_path_buf(),
@@ -114,10 +152,10 @@ pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> 
     let result = write_and_publish(
         source,
         &mut input,
-        &metadata,
         &temp_path,
         &mut output,
         target,
+        sync,
         meter,
     );
     if result.is_err() {
@@ -131,10 +169,10 @@ pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> 
 fn write_and_publish(
     source: &Path,
     input: &mut File,
-    metadata: &fs::Metadata,
     temp_path: &Path,
     output: &mut File,
     target: &Path,
+    sync: Sync,
     meter: &mut Meter<'_>,
 ) -> Step<()> {
     let mut buffer = vec![0; CHUNK_SIZE];
@@ -153,6 +191,7 @@ fn write_and_publish(
     }
 
     // Plain permission bits only: setuid/setgid/sticky are not copied.
+    let metadata = input.metadata().map_err(io_failure(source))?;
     let mode = metadata.permissions().mode() & 0o777;
     output
         .set_permissions(Permissions::from_mode(mode))
@@ -161,7 +200,9 @@ fn write_and_publish(
         // Best effort: some filesystems cannot store the time.
         let _ = output.set_modified(modified);
     }
-    output.sync_all().map_err(io_failure(temp_path))?;
+    if sync == Sync::EachFile {
+        output.sync_all().map_err(io_failure(temp_path))?;
+    }
     publish(temp_path, target)
 }
 
@@ -219,12 +260,33 @@ fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
     }))
 }
 
+/// Identifies the content a file had when it was measured. The change time
+/// is left out: removing another hard link to the file updates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Version {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl Version {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+}
+
 /// One thing to create at the destination, relative to the copied root
 /// (an empty `relative` path is the root itself).
 #[derive(Debug)]
 enum Item {
     Folder { relative: PathBuf, mode: u32 },
-    File { relative: PathBuf, size: u64 },
+    File { relative: PathBuf, version: Version },
     Link { relative: PathBuf, target: PathBuf },
 }
 
@@ -308,7 +370,7 @@ fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
             plan.bytes = plan.bytes.saturating_add(metadata.len());
             plan.items.push(Item::File {
                 relative,
-                size: metadata.len(),
+                version: Version::of(&metadata),
             });
         } else if kind.is_dir() {
             let mut children = Vec::new();
@@ -372,6 +434,12 @@ fn copy_plan(plan: &Plan, meter: &mut Meter<'_>) -> Step<()> {
 }
 
 fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step<()> {
+    let files = plan.items.iter().filter(|i| matches!(i, Item::File { .. }));
+    let sync = if files.count() > MAX_SYNCED_FILES {
+        Sync::AtTheEnd
+    } else {
+        Sync::EachFile
+    };
     for item in &plan.items {
         meter.check()?;
         match item {
@@ -383,7 +451,7 @@ fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step
             Item::File { relative, .. } => {
                 let source = join(&plan.source, relative);
                 let target = join(&plan.target, relative);
-                copy_file(&source, &target, meter)?;
+                copy_file(&source, &target, sync, meter)?;
                 created.record(target, false);
             }
             Item::Link {
@@ -396,6 +464,12 @@ fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step
                 created.record(target, false);
             }
         }
+    }
+    if sync == Sync::AtTheEnd {
+        meter.check()?;
+        let folder = File::open(&plan.target).map_err(io_failure(&plan.target))?;
+        rustix::fs::syncfs(&folder)
+            .map_err(|errno| io_failure(&plan.target)(io::Error::from(errno)))?;
     }
     // Folder permissions last (deepest first): a read-only folder must stay
     // writable until its contents have been copied.
@@ -541,6 +615,7 @@ pub fn move_entries(
         }
         let result = copy_plan(plan, &mut meter)
             .and_then(|()| verify_copy(plan))
+            .and_then(|()| verify_source(plan))
             .and_then(|()| remove_source(plan));
         meter.emit(&plan.source, true);
         match result {
@@ -579,8 +654,8 @@ fn verify_copy(plan: &Plan) -> Step<()> {
     for item in &plan.items {
         let ok = match item {
             Item::Folder { relative, .. } => join(&plan.target, relative).is_dir(),
-            Item::File { relative, size } => fs::symlink_metadata(join(&plan.target, relative))
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == *size),
+            Item::File { relative, version } => fs::symlink_metadata(join(&plan.target, relative))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == version.size),
             Item::Link { relative, target } => {
                 fs::read_link(join(&plan.target, relative)).is_ok_and(|link| link == *target)
             }
@@ -594,6 +669,26 @@ fn verify_copy(plan: &Plan) -> Step<()> {
     Ok(())
 }
 
+/// Refuses to remove a source that changed after it was measured: the copy
+/// may lack the change, so both are kept.
+fn verify_source(plan: &Plan) -> Step<()> {
+    for item in &plan.items {
+        if let Item::File { relative, version } = item {
+            check_unchanged(&join(&plan.source, relative), version)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_unchanged(path: &Path, version: &Version) -> Step<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if Version::of(&metadata) == *version => Ok(()),
+        _ => Err(Stop::Failed(FsError::SourceChanged {
+            path: path.to_path_buf(),
+        })),
+    }
+}
+
 /// Removes exactly the planned items from the source, deepest first.
 /// Folders are removed only if empty, so anything added to the source
 /// after planning is kept (and reported).
@@ -604,6 +699,10 @@ fn remove_source(plan: &Plan) -> Step<()> {
             Item::File { relative, .. } | Item::Link { relative, .. } => (relative, false),
         };
         let path = join(&plan.source, relative);
+        if let Item::File { version, .. } = item {
+            // Again, right before removing it: others may have taken a while.
+            check_unchanged(&path, version)?;
+        }
         let removed = if is_folder {
             fs::remove_dir(&path)
         } else {
@@ -648,7 +747,8 @@ mod tests {
     fn copy(source: &Path, target: &Path) -> Step<()> {
         let cancel = CancelToken::new();
         let mut progress = |_| {};
-        copy_file(source, target, &mut Meter::new(&cancel, &mut progress))
+        let mut meter = Meter::new(&cancel, &mut progress);
+        copy_file(source, target, Sync::EachFile, &mut meter)
     }
 
     fn leftovers(dir: &Path) -> Vec<String> {
@@ -706,7 +806,7 @@ mod tests {
         // Cancel as soon as the first chunk has been reported.
         let mut progress = move |_: Progress| stopper.cancel();
         let mut meter = Meter::new(&cancel, &mut progress);
-        let result = copy_file(&source, &target, &mut meter);
+        let result = copy_file(&source, &target, Sync::EachFile, &mut meter);
 
         assert!(matches!(result, Err(Stop::Cancelled)));
         assert!(!target.exists());

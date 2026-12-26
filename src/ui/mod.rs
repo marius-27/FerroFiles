@@ -40,6 +40,9 @@ pub fn load_css() {
     );
 
     if let Some(settings) = gtk::Settings::default() {
+        // The stylesheet builds on GTK's own theme. Desktop themes such as a
+        // light Breeze would put dark text on its dark background.
+        settings.set_gtk_theme_name(Some("Default"));
         settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
     }
 }

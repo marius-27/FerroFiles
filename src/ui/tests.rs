@@ -49,6 +49,13 @@ struct TestWindow {
     panes: Rc<Panes>,
 }
 
+/// Also after a failed test: a window left open would affect the next one.
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        self.window.destroy();
+    }
+}
+
 impl TestWindow {
     fn open(settings: &Path) -> Self {
         super::load_css();
@@ -464,6 +471,9 @@ fn every_control_can_be_reached_by_keyboard() {
     }
 
     // Leaving the path field gives the keyboard back to the list.
+    // The walk above may have ended in the other pane.
+    pane.focus_list();
+    assert_eq!(ui.panes.active.get(), 0);
     for leave in ["escape", "enter"] {
         ui.run(Command::EditPath);
         let field = || find(pane.widget(), &|_: &gtk::Entry| true);
@@ -519,4 +529,106 @@ fn controls_without_text_have_accessible_names() {
     check(ui.window.upcast_ref(), &mut checked);
     assert!(checked > 15, "only {checked} controls found");
     ui.window.destroy();
+}
+
+/// Not a pass/fail test: prints how the window copes with large folders.
+#[gtk::test]
+#[ignore = "measurement; needs a display"]
+fn measure_large_folders() {
+    let memory = || -> u64 {
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmRSS"));
+        let number = line.unwrap().split_whitespace().nth(1).unwrap();
+        number.parse::<u64>().unwrap() / 1024
+    };
+    // Runs the main loop until `done`, noting the longest time in which the
+    // window could not react.
+    let watch = |done: &dyn Fn() -> bool| {
+        let context = glib::MainContext::default();
+        let start = Instant::now();
+        let mut longest = Duration::ZERO;
+        let mut finished = None;
+        // Include drawing the result.
+        while finished.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(150)) {
+            let step = Instant::now();
+            if !context.iteration(false) {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            longest = longest.max(step.elapsed());
+            if finished.is_none() && done() {
+                finished = Some(Instant::now());
+            }
+            assert!(start.elapsed() < Duration::from_secs(60));
+        }
+        (finished.unwrap() - start, longest)
+    };
+
+    for count in [1_000, 10_000, 100_000] {
+        let tmp = TempDir::new().unwrap();
+        let (many, empty) = (tmp.path().join("many"), tmp.path().join("empty"));
+        fs::create_dir(&many).unwrap();
+        fs::create_dir(&empty).unwrap();
+        for index in 0..count {
+            let name = format!("file {:06}.txt", index * 7919 % count);
+            fs::write(many.join(name), "x".repeat(index % 50)).unwrap();
+        }
+        let ui = TestWindow::open(&tmp.path().join("settings"));
+        let pane = ui.panes.active_pane();
+        ui.go(&pane, &empty);
+        let report = |what: &str, (total, longest): (Duration, Duration)| {
+            println!(
+                "{count:>6} {what:<22} total {:>7.1} ms, blocked {:>7.1} ms, {:>4} MiB",
+                total.as_secs_f64() * 1e3,
+                longest.as_secs_f64() * 1e3,
+                memory()
+            );
+        };
+        let step = |what: &str, act: &dyn Fn(), done: &dyn Fn() -> bool| {
+            let begin = Instant::now();
+            act();
+            let acted = begin.elapsed();
+            let (total, longest) = watch(done);
+            report(what, (acted + total, longest.max(acted)));
+        };
+
+        let shown = |n: usize| {
+            let pane = pane.clone();
+            move || pane.selection().n_items() as usize == n
+        };
+        step("open", &|| pane.navigate(many.clone()), &shown(count));
+        step(
+            "select all",
+            &|| {
+                pane.selection().select_all();
+            },
+            &|| true,
+        );
+        step(
+            "one more file",
+            &|| fs::write(many.join("new"), "").unwrap(),
+            &shown(count + 1),
+        );
+        step(
+            "clear selection",
+            &|| {
+                pane.selection().unselect_all();
+            },
+            &|| true,
+        );
+        step("reload", &|| pane.reload(), &|| true);
+        let list: gtk::ColumnView = find(pane.widget(), &|_| true).unwrap();
+        let size = list
+            .columns()
+            .item(1)
+            .and_downcast::<gtk::ColumnViewColumn>();
+        step(
+            "sort by size",
+            &|| {
+                list.sort_by_column(size.as_ref(), gtk::SortType::Descending);
+            },
+            &|| true,
+        );
+        step("leave", &|| pane.navigate(empty.clone()), &shown(0));
+        ui.window.destroy();
+    }
 }

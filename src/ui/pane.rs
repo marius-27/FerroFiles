@@ -841,6 +841,7 @@ impl FilePane {
             | FsError::SameLocation { .. }
             | FsError::DestinationInsideSource { .. }
             | FsError::VerificationFailed { .. }
+            | FsError::SourceChanged { .. }
             | FsError::SourceNotRemoved { .. }
             | FsError::InvalidName { .. } => "Cannot open folder",
         };
