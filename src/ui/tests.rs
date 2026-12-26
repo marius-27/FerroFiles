@@ -49,6 +49,13 @@ struct TestWindow {
     panes: Rc<Panes>,
 }
 
+/// Also after a failed test: a window left open would affect the next one.
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        self.window.destroy();
+    }
+}
+
 impl TestWindow {
     fn open(settings: &Path) -> Self {
         super::load_css();
@@ -464,6 +471,9 @@ fn every_control_can_be_reached_by_keyboard() {
     }
 
     // Leaving the path field gives the keyboard back to the list.
+    // The walk above may have ended in the other pane.
+    pane.focus_list();
+    assert_eq!(ui.panes.active.get(), 0);
     for leave in ["escape", "enter"] {
         ui.run(Command::EditPath);
         let field = || find(pane.widget(), &|_: &gtk::Entry| true);
