@@ -290,6 +290,19 @@ window {
   opacity: 0.4;
 }
 
+.ff-action-bar menubutton.ff-archive > button {
+  padding: 8px 18px;
+  border-radius: 6px;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ff-action-bar menubutton.ff-archive > button:hover,
+.ff-action-bar menubutton.ff-archive > button:checked {
+  background-color: alpha(@ff_text, 0.07);
+}
+
 /* Dialogs */
 
 .ff-dialog {

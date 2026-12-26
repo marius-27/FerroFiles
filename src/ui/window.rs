@@ -114,6 +114,12 @@ impl Panes {
         self.actions
             .compare
             .set_sensitive(idle && dir.is_some() && other_dir.is_some() && other_dir != dir);
+        self.actions
+            .create_archive
+            .set_sensitive(idle && pane.selected_count() > 0 && other_dir.is_some());
+        self.actions
+            .extract
+            .set_sensitive(idle && pane.selected_count() == 1 && other_dir.is_some());
         self.actions.new_folder.set_sensitive(idle && dir.is_some());
         self.actions
             .trash
@@ -192,6 +198,9 @@ struct ActionBar {
     trash: gtk::Button,
     compare: gtk::Button,
     properties: gtk::Button,
+    /// In the "Archive" menu.
+    create_archive: gtk::Button,
+    extract: gtk::Button,
 }
 
 impl ActionBar {
@@ -215,6 +224,30 @@ impl ActionBar {
         let trash = button("user-trash-symbolic", "Move to Trash");
         let compare = button("view-dual-symbolic", "Compare");
         let properties = button("document-properties-symbolic", "Properties");
+        let create_archive = button("package-x-generic-symbolic", "Create ZIP…");
+        let extract = button("folder-open-symbolic", "View and extract…");
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        menu.append(&create_archive);
+        menu.append(&extract);
+        let popover = gtk::Popover::builder().child(&menu).build();
+        for button in [&create_archive, &extract] {
+            let popover = popover.downgrade();
+            button.connect_clicked(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+            });
+        }
+        let label = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        label.append(&gtk::Image::from_icon_name("package-x-generic-symbolic"));
+        label.append(&gtk::Label::new(Some("Archive")));
+        let archive = gtk::MenuButton::builder()
+            .child(&label)
+            .popover(&popover)
+            .direction(gtk::ArrowType::Up)
+            .tooltip_text("Create or extract ZIP archives")
+            .build();
+        archive.add_css_class("ff-archive");
         for (button, text, command) in [
             (&copy, "Copy the selection to the other pane", Command::Copy),
             (
@@ -235,6 +268,16 @@ impl ActionBar {
                 Command::Compare,
             ),
             (
+                &create_archive,
+                "Create a ZIP archive of the selection in the other pane",
+                Command::CreateArchive,
+            ),
+            (
+                &extract,
+                "Show the selected archive and extract it to the other pane",
+                Command::Extract,
+            ),
+            (
                 &properties,
                 "Details of the selected item, or of the folder",
                 Command::Properties,
@@ -253,6 +296,7 @@ impl ActionBar {
         ] {
             root.append(button);
         }
+        root.insert_child_after(&archive, Some(&compare));
 
         Self {
             root,
@@ -263,6 +307,8 @@ impl ActionBar {
             trash,
             compare,
             properties,
+            create_archive,
+            extract,
         }
     }
 }
@@ -486,6 +532,8 @@ pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagat
         Command::NewFolder => &panes.actions.new_folder,
         Command::Trash => &panes.actions.trash,
         Command::Compare => &panes.actions.compare,
+        Command::CreateArchive => &panes.actions.create_archive,
+        Command::Extract => &panes.actions.extract,
         Command::Properties => &panes.actions.properties,
     };
     // Same rules as the mouse: a disabled button means "not now".
@@ -558,6 +606,18 @@ fn dual_pane_view(
     panes.actions.new_folder.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
             actions::new_folder(&panes);
+        }
+    });
+    let weak = Rc::downgrade(&panes);
+    panes.actions.create_archive.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::create_archive(&panes);
+        }
+    });
+    let weak = Rc::downgrade(&panes);
+    panes.actions.extract.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            actions::extract(&panes);
         }
     });
     let weak = Rc::downgrade(&panes);

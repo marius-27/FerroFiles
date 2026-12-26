@@ -13,6 +13,8 @@ pub struct NameRequest<'a> {
     pub initial: &'a str,
     /// Select only the part before the extension ("report" in "report.pdf").
     pub select_stem: bool,
+    /// Shown above the field, e.g. where the result will be.
+    pub note: Option<&'a str>,
 }
 
 /// Shows the dialog; `on_accept` gets the name if the user confirms a
@@ -57,6 +59,17 @@ pub fn ask_name(
     buttons.append(&accept);
 
     content.append(&heading);
+    if let Some(note) = request.note {
+        let note = gtk::Label::builder()
+            .label(note)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .max_width_chars(50)
+            .build();
+        note.add_css_class("ff-property-title");
+        content.append(&note);
+    }
     content.append(&entry);
     content.append(&problem_label);
     content.append(&buttons);

@@ -2,6 +2,7 @@ mod actions;
 mod batch_rename;
 mod compare;
 mod entry_display;
+mod extract;
 mod file_object;
 mod jobs;
 mod name_dialog;
@@ -14,6 +15,7 @@ mod properties;
 mod search_view;
 mod session;
 mod shortcuts;
+mod table;
 #[cfg(test)]
 mod tests;
 pub mod window;
