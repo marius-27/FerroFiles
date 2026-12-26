@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.marius_27.FerroFiles</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>FerroFiles</name>
+  <summary>Manage files in two panes side by side</summary>
+  <developer id="io.github.marius_27">
+    <name>marius-27</name>
+  </developer>
+  <description>
+    <p>FerroFiles is a file manager with two independent panes, made for copying and moving files between folders with the keyboard or the mouse.</p>
+    <ul>
+      <li>Tabs in each pane, reopened at the next start</li>
+      <li>Copy and move with progress and cancel; nothing is ever overwritten</li>
+      <li>Move to the trash; there is no permanent delete</li>
+      <li>Search by name in a folder and everything below it</li>
+      <li>Folders update by themselves when their files change</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.marius_27.FerroFiles.desktop</launchable>
+  <url type="homepage">https://github.com/marius-27/FerroFiles</url>
+  <url type="bugtracker">https://github.com/marius-27/FerroFiles/issues</url>
+  <url type="vcs-browser">https://github.com/marius-27/FerroFiles</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#e9b79f</color>
+    <color type="primary" scheme_preference="dark">#5e3423</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/marius-27/FerroFiles/main/data/screenshot.png</image>
+      <caption>Two folders side by side, with tabs</caption>
+    </screenshot>
+  </screenshots>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.1" date="2026-12-26">
+      <description>
+        <p>Fixes data loss when a file changes while it is moved to another disk, and copies folders with many small files faster.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-26"/>
+    <release version="0.1.0" date="2026-12-25"/>
+  </releases>
+</component>
