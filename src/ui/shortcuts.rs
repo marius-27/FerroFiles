@@ -25,6 +25,8 @@ pub enum Command {
     NextTab,
     PreviousTab,
     Preferences,
+    /// Details of the selected entry, or of the folder itself.
+    Properties,
 }
 
 /// GTK accelerator strings and their commands. Enter (open) is handled by
@@ -51,6 +53,8 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("<Control><Shift>ISO_Left_Tab", Command::PreviousTab),
     ("<Control>Page_Up", Command::PreviousTab),
     ("<Control>comma", Command::Preferences),
+    ("<Alt>Return", Command::Properties),
+    ("<Alt>KP_Enter", Command::Properties),
 ];
 
 /// The first key for `command`, for tooltips, e.g. "F5".
@@ -63,6 +67,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Control>r" => "Ctrl+R",
         "<Control>f" => "Ctrl+F",
         "<Control>comma" => "Ctrl+,",
+        "<Alt>Return" => "Alt+Enter",
         "Escape" => "Esc",
         other => other,
     })

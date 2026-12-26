@@ -12,6 +12,7 @@ use super::pane::FilePane;
 use super::pane_tabs::PaneTabs;
 use super::preferences;
 use super::progress_panel::ProgressPanel;
+use super::properties;
 use super::session;
 use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
@@ -116,6 +117,9 @@ impl Panes {
         self.actions
             .rename
             .set_sensitive(idle && pane.selected_count() == 1);
+        self.actions
+            .properties
+            .set_sensitive(!pane.searching() && dir.is_some() && pane.selected_count() <= 1);
 
         self.status.summary.set_text(&pane.summary());
         let space = dir.as_deref().map(free_space_label).unwrap_or_default();
@@ -181,6 +185,7 @@ struct ActionBar {
     rename: gtk::Button,
     new_folder: gtk::Button,
     trash: gtk::Button,
+    properties: gtk::Button,
 }
 
 impl ActionBar {
@@ -202,6 +207,7 @@ impl ActionBar {
         let rename = button("document-edit-symbolic", "Rename");
         let new_folder = button("folder-new-symbolic", "New folder");
         let trash = button("user-trash-symbolic", "Move to Trash");
+        let properties = button("dialog-information-symbolic", "Properties");
         for (button, text, command) in [
             (&copy, "Copy the selection to the other pane", Command::Copy),
             (
@@ -216,10 +222,15 @@ impl ActionBar {
                 "Move the selection to the trash; it can be restored",
                 Command::Trash,
             ),
+            (
+                &properties,
+                "Details of the selected item, or of the folder",
+                Command::Properties,
+            ),
         ] {
             button.set_tooltip_text(Some(&with_key(text, Some(command))));
         }
-        for button in [&copy, &move_to, &rename, &new_folder, &trash] {
+        for button in [&copy, &move_to, &rename, &new_folder, &trash, &properties] {
             root.append(button);
         }
 
@@ -230,6 +241,7 @@ impl ActionBar {
             rename,
             new_folder,
             trash,
+            properties,
         }
     }
 }
@@ -435,6 +447,7 @@ pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagat
         Command::Move => &panes.actions.move_to,
         Command::NewFolder => &panes.actions.new_folder,
         Command::Trash => &panes.actions.trash,
+        Command::Properties => &panes.actions.properties,
     };
     // Same rules as the mouse: a disabled button means "not now".
     if button.is_sensitive() {
@@ -506,6 +519,16 @@ fn dual_pane_view(
     panes.actions.new_folder.connect_clicked(move |_| {
         if let Some(panes) = weak.upgrade() {
             actions::new_folder(&panes);
+        }
+    });
+    let weak = Rc::downgrade(&panes);
+    panes.actions.properties.connect_clicked(move |button| {
+        let Some(panes) = weak.upgrade() else { return };
+        let pane = panes.active_pane();
+        let selected = pane.selected_entries().into_iter().next();
+        if let Some(path) = selected.map(|entry| entry.path).or_else(|| pane.dir()) {
+            let window = button.root().and_downcast::<gtk::Window>();
+            properties::show(window.as_ref(), path);
         }
     });
     let weak = Rc::downgrade(&panes);

@@ -8,6 +8,7 @@ mod pane_tabs;
 mod path_bar;
 mod preferences;
 mod progress_panel;
+mod properties;
 mod search_view;
 mod session;
 mod shortcuts;

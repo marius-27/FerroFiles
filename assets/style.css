@@ -360,3 +360,9 @@ window {
 .ff-dialog switch:checked {
   background-color: @ff_accent;
 }
+
+/* Properties */
+
+.ff-property-title {
+  color: @ff_muted;
+}

@@ -134,7 +134,7 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> Result<(), rustix::io:
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
 }
 
-fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {
+pub(super) fn entry_from_metadata(path: PathBuf, name: OsString, metadata: &Metadata) -> FileEntry {
     let hidden = is_hidden_name(&name);
 
     if metadata.file_type().is_symlink() {

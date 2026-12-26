@@ -12,6 +12,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Independent tabs in each pane, each with its own folder and history.
 - Preferences for new tabs (hidden files, sorting). Open tabs and the window
   size come back at the next start (this can be turned off).
+- Properties: type, size, dates, link target, owner and permissions (read-only).
 - Folders update by themselves when another program changes them.
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
@@ -38,6 +39,7 @@ field, such as the path field, are left to the field.
 | Delete | Move to the trash (with confirmation) |
 | Ctrl+T / Ctrl+W | New tab with the same folder / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
+| Alt+Enter | Properties of the selected item, or of the folder |
 | Ctrl+, | Preferences |
 | Ctrl+F | Search (type, then Enter) |
 | Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |

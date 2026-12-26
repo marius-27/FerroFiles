@@ -21,6 +21,45 @@ pub fn format_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Permission bits as `ls` shows them, then in octal: `rwxr-xr-x (755)`.
+/// Special bits appear in place of `x`: `s` (set user/group ID), `t`
+/// (sticky); upper case when the `x` itself is not set.
+pub fn permissions(mode: u32) -> String {
+    let mut text = String::with_capacity(9);
+    for (shift, special, letter) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
+        let bits = mode >> shift;
+        text.push(if bits & 4 != 0 { 'r' } else { '-' });
+        text.push(if bits & 2 != 0 { 'w' } else { '-' });
+        text.push(match (mode & special != 0, bits & 1 != 0) {
+            (false, false) => '-',
+            (false, true) => 'x',
+            (true, true) => letter,
+            (true, false) => letter.to_ascii_uppercase(),
+        });
+    }
+    format!("{text} ({:03o})", mode & 0o7777)
+}
+
+/// The lowest three permission bits in words. For folders they mean
+/// something else than for files.
+pub fn permission_words(bits: u32, folder: bool) -> String {
+    let words = if folder {
+        ["list", "add and remove", "open"]
+    } else {
+        ["read", "write", "run"]
+    };
+    let allowed: Vec<&str> = [4, 2, 1]
+        .into_iter()
+        .zip(words)
+        .filter_map(|(bit, word)| (bits & bit != 0).then_some(word))
+        .collect();
+    if allowed.is_empty() {
+        "no access".to_owned()
+    } else {
+        allowed.join(", ")
+    }
+}
+
 /// Status line for a pane: `12 items`, or `3 of 12 selected (4.5 KiB)`
 /// when something is selected. `bytes` counts only entries with a known size.
 pub fn selection_summary(selected: u32, total: u32, bytes: u64) -> String {
@@ -126,7 +165,8 @@ pub fn job_problem_summary(done_verb: &str, report: &JobReport) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::{
-        format_size, job_problem_summary, progress_text, search_status, selection_summary,
+        format_size, job_problem_summary, permission_words, permissions, progress_text,
+        search_status, selection_summary,
     };
     use crate::fs::FsError;
     use crate::operations::{JobReport, Outcome, Progress};
@@ -284,5 +324,23 @@ mod tests {
             ..SearchSummary::default()
         };
         assert_eq!(search_status(&summary), "Stopped: 3 matches so far");
+    }
+
+    #[test]
+    fn permissions_match_ls() {
+        assert_eq!(permissions(0o755), "rwxr-xr-x (755)");
+        assert_eq!(permissions(0o640), "rw-r----- (640)");
+        assert_eq!(permissions(0o000), "--------- (000)");
+        assert_eq!(permissions(0o4755), "rwsr-xr-x (4755)");
+        assert_eq!(permissions(0o1777), "rwxrwxrwt (1777)");
+        assert_eq!(permissions(0o7644), "rwSr-Sr-T (7644)");
+    }
+
+    #[test]
+    fn permission_words_depend_on_the_kind() {
+        assert_eq!(permission_words(0o6, false), "read, write");
+        assert_eq!(permission_words(0o5, true), "list, open");
+        assert_eq!(permission_words(0o755 >> 6, false), "read, write, run");
+        assert_eq!(permission_words(0, true), "no access");
     }
 }

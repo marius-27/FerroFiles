@@ -194,12 +194,7 @@ fn preferences_apply_to_new_tabs_and_next_start() {
     let ui = TestWindow::open(&settings);
     assert_eq!(ui.panes.preferences.get().new_tabs.sort, sort);
     ui.run(Command::Preferences);
-    let dialog = || {
-        gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|window| window.downcast::<gtk::Window>().ok())
-            .find(|window| window.title().as_deref() == Some("Preferences"))
-    };
+    let dialog = || find_window("Preferences");
     wait_for("the dialog", || dialog().is_some_and(|w| w.is_mapped()));
     screenshot(&dialog().unwrap(), "preferences.png");
     ui.screenshot("restarted.png");
@@ -256,6 +251,13 @@ fn damaged_settings_do_not_stop_the_window() {
     assert_eq!(ui.panes.preferences.get(), Preferences::default());
     ui.screenshot("damaged.png");
     ui.window.destroy();
+}
+
+fn find_window(title: &str) -> Option<gtk::Window> {
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|window| window.downcast::<gtk::Window>().ok())
+        .find(|window| window.title().as_deref() == Some(title))
 }
 
 /// Runs the main loop for `time`, for things that must not happen.
@@ -384,5 +386,36 @@ fn updates_wait_for_hidden_tabs_and_spare_typed_paths() {
     fs::write(a.join("four.txt"), "").unwrap();
     wait_for("the update", || first.summary().starts_with("4 "));
     assert_eq!(entry.text(), "/half/typed");
+    ui.window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn properties_describe_the_selection_or_the_folder() {
+    let (tmp, a, _) = folders();
+    fs::write(a.join("two.txt"), "x".repeat(5000)).unwrap();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = ui.panes.active_pane();
+    ui.go(&pane, &a);
+
+    let shown = |expected: &str| {
+        find_window("Properties").is_some_and(|window| {
+            find(&window, &|label: &gtk::Label| label.text() == expected).is_some()
+        })
+    };
+    ui.run(Command::Properties);
+    wait_for("the folder's details", || shown("2 items"));
+    find_window("Properties").unwrap().destroy();
+
+    pane.selection().select_item(1, true);
+    ui.run(Command::Properties);
+    wait_for("the file's details", || shown("4.9 KiB (5000 bytes)"));
+    screenshot(&find_window("Properties").unwrap(), "properties.png");
+    find_window("Properties").unwrap().destroy();
+    ui.screenshot("main.png");
+
+    pane.selection().select_all();
+    ui.run(Command::Properties);
+    assert!(find_window("Properties").is_none(), "one item at a time");
     ui.window.destroy();
 }
