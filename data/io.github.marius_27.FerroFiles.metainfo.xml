@@ -16,6 +16,7 @@
       <li>Move to the trash; there is no permanent delete</li>
       <li>Search by name in a folder and everything below it</li>
       <li>Folders update by themselves when their files change</li>
+      <li>Rename many items at once, compare folders, and use ZIP archives and SFTP servers</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.marius_27.FerroFiles.desktop</launchable>
@@ -41,6 +42,17 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-26">
+      <description>
+        <p>New tools for many files, archives and servers:</p>
+        <ul>
+          <li>Rename many items at once, with a preview</li>
+          <li>Compare the folders of the two panes, also by content</li>
+          <li>Create, view and extract ZIP archives</li>
+          <li>Browse, download from and upload to servers with SFTP</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-26">
       <description>
         <p>First stable release, with a Flatpak package and desktop integration.</p>
