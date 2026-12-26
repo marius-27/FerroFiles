@@ -2,7 +2,7 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
-> Status: version 0.1.0, the first MVP. Read the known limitations below
+> Status: version 0.2.0, still young. Read the known limitations below
 > before using it on important data.
 
 ## Features
@@ -72,7 +72,7 @@ Open tabs and the window size are saved in
 whose folder no longer exists open its nearest existing parent. Back/forward
 history is not saved. Only the first window restores and saves its tabs.
 
-## Known limitations (0.1.0)
+## Known limitations (0.2.0)
 
 - **Search** matches names only, not file contents. It does not follow
   symbolic links, skips `/proc` and `/sys`, and stops at 10,000 results.
@@ -89,6 +89,11 @@ history is not saved. Only the first window restores and saves its tabs.
   before removing the source. They do not compare contents byte by byte.
 - **Trash** works only where the filesystem supports it (the home disk and
   most removable drives). Elsewhere the operation is refused.
+- **Properties are read-only:** permissions and ownership cannot be changed,
+  and the total size of a folder is not calculated.
+- **Accessibility** covers keyboard use, names for screen readers and text
+  contrast. It has not been tried with a screen reader yet, and there is no
+  light or high-contrast theme.
 - **Local files only:** no network locations (SMB, SFTP, MTP).
 - **Live updates** depend on the filesystem: some network and FUSE mounts do
   not report changes made elsewhere. Use Ctrl+R there. Search results are never
