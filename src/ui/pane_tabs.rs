@@ -11,6 +11,7 @@ use ferrofiles::model::ViewOptions;
 use gtk::prelude::*;
 
 use super::pane::FilePane;
+use super::set_accessible_name;
 
 struct Tab {
     pane: FilePane,
@@ -41,11 +42,10 @@ impl PaneTabs {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("ff-pane");
 
-        // Tabs are switched by mouse or shortcut; focus stays in the list.
+        // Focusable: otherwise the notebook traps Tab inside its page.
         let notebook = gtk::Notebook::builder()
             .scrollable(true)
             .show_border(false)
-            .focusable(false)
             .vexpand(true)
             .build();
         notebook.add_css_class("ff-tabs");
@@ -56,6 +56,7 @@ impl PaneTabs {
             .tooltip_text("New tab (Ctrl+T)")
             .valign(gtk::Align::Center)
             .build();
+        set_accessible_name(&new_tab, "New tab");
         new_tab.add_css_class("flat");
         new_tab.add_css_class("ff-new-tab");
         notebook.set_action_widget(&new_tab, gtk::PackType::End);
@@ -117,6 +118,11 @@ impl PaneTabs {
         } else {
             self.inner.root.remove_css_class("active");
         }
+    }
+
+    /// Focuses the row of tabs, which works before any folder is loaded.
+    pub fn focus_tabs(&self) {
+        self.inner.notebook.grab_focus();
     }
 
     /// The pane in the visible tab.
@@ -196,6 +202,7 @@ impl PaneTabs {
             .valign(gtk::Align::Center)
             .focusable(false)
             .build();
+        set_accessible_name(&close, "Close tab");
         close.add_css_class("flat");
         close.add_css_class("ff-tab-close");
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);

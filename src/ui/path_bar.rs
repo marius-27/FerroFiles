@@ -5,6 +5,8 @@ use std::rc::Rc;
 use ferrofiles::model::resolve_input;
 use gtk::prelude::*;
 
+use super::set_accessible_name;
+
 /// One step of the breadcrumb, with the folder it stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crumb {
@@ -46,6 +48,7 @@ type NavigateFn = Rc<dyn Fn(PathBuf)>;
 /// the pencil button switches to a text entry for typing a path.
 pub struct PathBar {
     root: gtk::Box,
+    edit: gtk::ToggleButton,
     stack: gtk::Stack,
     crumbs_box: gtk::Box,
     entry: gtk::Entry,
@@ -54,7 +57,8 @@ pub struct PathBar {
 }
 
 impl PathBar {
-    pub fn new(on_navigate: impl Fn(PathBuf) + 'static) -> Self {
+    /// `on_edit_done` is called when the text entry closes, for any reason.
+    pub fn new(on_navigate: impl Fn(PathBuf) + 'static, on_edit_done: impl Fn() + 'static) -> Self {
         let on_navigate: NavigateFn = Rc::new(on_navigate);
         let current = Rc::new(RefCell::new(PathBuf::new()));
 
@@ -65,6 +69,7 @@ impl PathBar {
             .icon_name("document-edit-symbolic")
             .tooltip_text("Type a path")
             .build();
+        set_accessible_name(&edit, "Type a path");
         edit.add_css_class("flat");
         edit.add_css_class("ff-path-edit");
         root.append(&edit);
@@ -94,6 +99,7 @@ impl PathBar {
             .hexpand(true)
             .placeholder_text("Type a path, e.g. ~/Documents")
             .build();
+        set_accessible_name(&entry, "Path");
         entry.add_css_class("ff-path-entry");
 
         let stack = gtk::Stack::new();
@@ -114,6 +120,7 @@ impl PathBar {
                     entry.select_region(0, -1);
                 } else {
                     stack.set_visible_child_name("crumbs");
+                    on_edit_done();
                 }
             }
         });
@@ -149,12 +156,18 @@ impl PathBar {
 
         Self {
             root,
+            edit,
             stack,
             crumbs_box,
             entry,
             current,
             on_navigate,
         }
+    }
+
+    /// Lets the user type a path, starting from the current one.
+    pub fn start_edit(&self) {
+        self.edit.set_active(true);
     }
 
     pub fn widget(&self) -> &gtk::Box {

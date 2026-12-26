@@ -4,6 +4,9 @@
 /// action button, so they follow the same rules as the mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    /// Only while a file list has the focus: elsewhere Tab moves between
+    /// controls as in any window. Shift+Tab always does, which is the way
+    /// from a list to the path bar and the toolbar.
     SwitchPane,
     Parent,
     Back,
@@ -25,13 +28,16 @@ pub enum Command {
     NextTab,
     PreviousTab,
     Preferences,
+    /// Details of the selected entry, or of the folder itself.
+    Properties,
+    /// Types a path in the path bar.
+    EditPath,
 }
 
 /// GTK accelerator strings and their commands. Enter (open) is handled by
 /// the file list itself.
 pub const SHORTCUTS: &[(&str, Command)] = &[
     ("Tab", Command::SwitchPane),
-    ("<Shift>ISO_Left_Tab", Command::SwitchPane),
     ("<Alt>Up", Command::Parent),
     ("<Alt>Left", Command::Back),
     ("<Alt>Right", Command::Forward),
@@ -51,6 +57,9 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("<Control><Shift>ISO_Left_Tab", Command::PreviousTab),
     ("<Control>Page_Up", Command::PreviousTab),
     ("<Control>comma", Command::Preferences),
+    ("<Control>l", Command::EditPath),
+    ("<Alt>Return", Command::Properties),
+    ("<Alt>KP_Enter", Command::Properties),
 ];
 
 /// The first key for `command`, for tooltips, e.g. "F5".
@@ -63,6 +72,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Control>r" => "Ctrl+R",
         "<Control>f" => "Ctrl+F",
         "<Control>comma" => "Ctrl+,",
+        "<Alt>Return" => "Alt+Enter",
         "Escape" => "Esc",
         other => other,
     })

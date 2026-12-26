@@ -98,7 +98,7 @@ window {
 
 .ff-path-bar button.ff-crumb-current,
 .ff-path-bar button.ff-crumb-current:hover {
-  background-color: alpha(@ff_accent, 0.85);
+  background-color: alpha(@ff_accent, 0.75);
   color: white;
 }
 
@@ -191,7 +191,11 @@ window {
 
 /* Dotfiles are shown faded when hidden files are visible. */
 .ff-hidden-entry {
-  opacity: 0.55;
+  opacity: 0.65;
+}
+
+.ff-file-list > listview > row:selected .ff-hidden-entry {
+  opacity: 0.8;
 }
 
 .ff-file-list > listview {
@@ -212,7 +216,7 @@ window {
 }
 
 .ff-file-list > listview > row:selected {
-  background-color: alpha(@ff_accent, 0.55);
+  background-color: alpha(@ff_accent, 0.45);
   color: white;
 }
 
@@ -232,7 +236,7 @@ window {
 }
 
 .ff-error image {
-  color: #e5534b;
+  color: #f0716a;
 }
 
 .ff-message {
@@ -260,7 +264,7 @@ window {
 }
 
 .ff-message.error {
-  color: #e5534b;
+  color: #f0716a;
 }
 
 /* Action bar */
@@ -298,7 +302,7 @@ window {
 }
 
 .ff-dialog-problem {
-  color: #e5534b;
+  color: #f0716a;
 }
 
 /* Progress panel */
@@ -359,4 +363,20 @@ window {
 
 .ff-dialog switch:checked {
   background-color: @ff_accent;
+}
+
+/* Properties */
+
+.ff-property-title {
+  color: @ff_muted;
+}
+
+/* Keyboard focus is always visible. */
+
+button:focus-visible,
+switch:focus-visible,
+dropdown > button:focus-visible,
+.ff-file-list > listview > row:focus-visible {
+  outline: 2px solid @ff_text;
+  outline-offset: -2px;
 }

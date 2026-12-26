@@ -34,6 +34,7 @@ impl ProgressPanel {
         text_row.append(&detail);
 
         let bar = gtk::ProgressBar::new();
+        super::set_accessible_name(&bar, "Progress");
         bar.set_pulse_step(0.1);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
         column.set_hexpand(true);

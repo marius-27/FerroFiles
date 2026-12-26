@@ -1,6 +1,6 @@
 //! How a [`FileEntry`] is shown in the file list: icon, type and date.
 
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferrofiles::format::format_size;
 use ferrofiles::model::{EntryKind, FileEntry, LinkTarget};
@@ -47,9 +47,11 @@ pub fn size_label(entry: &FileEntry) -> String {
 }
 
 pub fn modified_label(entry: &FileEntry) -> String {
-    entry
-        .modified
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+    date_label(entry.modified)
+}
+
+pub fn date_label(time: Option<SystemTime>) -> String {
+    time.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .and_then(|age| i64::try_from(age.as_secs()).ok())
         .and_then(|secs| glib::DateTime::from_unix_local(secs).ok())
         .and_then(|date| date.format("%b %d, %Y %H:%M").ok())

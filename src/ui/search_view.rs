@@ -15,6 +15,7 @@ use gtk::{gio, glib};
 use super::entry_display;
 use super::file_object::FileObject;
 use super::pane::{label_factory, name_factory};
+use super::set_accessible_name;
 
 /// Messages from the search thread to the main loop.
 enum Message {
@@ -79,11 +80,13 @@ impl SearchView {
 
         let kind = gtk::DropDown::from_strings(&["All", "Files", "Folders"]);
         kind.set_tooltip_text(Some("Show only files or only folders"));
+        set_accessible_name(&kind, "Kind of results");
         kind.set_valign(gtk::Align::Center);
         let stop = gtk::Button::with_label("Stop");
         stop.set_valign(gtk::Align::Center);
         let close = gtk::Button::from_icon_name("window-close-symbolic");
         close.set_tooltip_text(Some("Close results (Esc)"));
+        set_accessible_name(&close, "Close results");
         close.set_valign(gtk::Align::Center);
         close.add_css_class("flat");
 
@@ -102,6 +105,7 @@ impl SearchView {
             .build();
         let base: Rc<RefCell<PathBuf>> = Rc::default();
         let column_view = result_columns(&selection, base.clone());
+        set_accessible_name(&column_view, "Search results");
         let list = gtk::ScrolledWindow::builder()
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -326,7 +330,10 @@ impl SearchView {
     fn finish(&self, summary: &SearchSummary) {
         self.cancel.borrow_mut().take();
         self.stop.set_visible(false);
-        self.status.set_text(&search_status(summary));
+        let status = search_status(summary);
+        self.status.set_text(&status);
+        self.status
+            .announce(&status, gtk::AccessibleAnnouncementPriority::Medium);
         if !summary.errors.is_empty() {
             let details: Vec<String> = summary.errors.iter().map(ToString::to_string).collect();
             let more = summary.error_count.saturating_sub(details.len());

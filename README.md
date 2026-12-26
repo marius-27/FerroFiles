@@ -2,7 +2,7 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
-> Status: version 0.1.0, the first MVP. Read the known limitations below
+> Status: version 0.2.0, still young. Read the known limitations below
 > before using it on important data.
 
 ## Features
@@ -12,6 +12,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Independent tabs in each pane, each with its own folder and history.
 - Preferences for new tabs (hidden files, sorting). Open tabs and the window
   size come back at the next start (this can be turned off).
+- Properties: type, size, dates, link target, owner and permissions (read-only).
 - Folders update by themselves when another program changes them.
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
@@ -26,7 +27,9 @@ field, such as the path field, are left to the field.
 
 | Key | Action |
 | --- | --- |
-| Tab | Switch pane |
+| Tab | Switch pane (from a file list; elsewhere, next control) |
+| Shift+Tab | Previous control: from a file list to its path bar, tabs and the toolbar |
+| Ctrl+L | Type a path |
 | Enter | Open folder / open file in its default application |
 | Alt+Up | Parent folder |
 | Alt+Left / Alt+Right | Back / forward |
@@ -38,6 +41,7 @@ field, such as the path field, are left to the field.
 | Delete | Move to the trash (with confirmation) |
 | Ctrl+T / Ctrl+W | New tab with the same folder / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
+| Alt+Enter | Properties of the selected item, or of the folder |
 | Ctrl+, | Preferences |
 | Ctrl+F | Search (type, then Enter) |
 | Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |
@@ -68,7 +72,7 @@ Open tabs and the window size are saved in
 whose folder no longer exists open its nearest existing parent. Back/forward
 history is not saved. Only the first window restores and saves its tabs.
 
-## Known limitations (0.1.0)
+## Known limitations (0.2.0)
 
 - **Search** matches names only, not file contents. It does not follow
   symbolic links, skips `/proc` and `/sys`, and stops at 10,000 results.
@@ -85,6 +89,11 @@ history is not saved. Only the first window restores and saves its tabs.
   before removing the source. They do not compare contents byte by byte.
 - **Trash** works only where the filesystem supports it (the home disk and
   most removable drives). Elsewhere the operation is refused.
+- **Properties are read-only:** permissions and ownership cannot be changed,
+  and the total size of a folder is not calculated.
+- **Accessibility** covers keyboard use, names for screen readers and text
+  contrast. It has not been tried with a screen reader yet, and there is no
+  light or high-contrast theme.
 - **Local files only:** no network locations (SMB, SFTP, MTP).
 - **Live updates** depend on the filesystem: some network and FUSE mounts do
   not report changes made elsewhere. Use Ctrl+R there. Search results are never
@@ -175,3 +184,7 @@ hidden file):
 13. **Live updates:** with a folder open, create, rename and delete files in it
     from a terminal. The list follows within a second or two, and the
     selection, scroll position and a half-typed path stay as they were.
+14. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
+    to reach every button; the focused control has a visible outline. With Orca
+    running, buttons with only an icon are read by name, and messages under the
+    list are announced.
