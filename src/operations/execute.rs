@@ -4,7 +4,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::job::{CancelToken, JobReport, Outcome, Progress};
-use super::{batch_rename, transfer};
+use super::{batch_rename, extract, pack, transfer};
+use crate::archive::Limits;
 use crate::fs;
 
 /// A filesystem job, described with plain data.
@@ -34,6 +35,16 @@ pub enum Job {
         sources: Vec<PathBuf>,
         destination: PathBuf,
     },
+    /// Extract a ZIP archive as the new folder `target`.
+    Extract {
+        archive: PathBuf,
+        target: PathBuf,
+    },
+    /// Create the ZIP archive `target` from every source.
+    CreateArchive {
+        sources: Vec<PathBuf>,
+        target: PathBuf,
+    },
     /// Move every path to the desktop trash (never deletes permanently).
     Trash {
         paths: Vec<PathBuf>,
@@ -48,6 +59,7 @@ impl Job {
             Self::Rename { path, .. } => path.clone(),
             Self::BatchRename { folder, .. } => folder.clone(),
             Self::Copy { destination, .. } | Self::Move { destination, .. } => destination.clone(),
+            Self::Extract { target, .. } | Self::CreateArchive { target, .. } => target.clone(),
             Self::Trash { paths } => paths.first().cloned().unwrap_or_default(),
         }
     }
@@ -78,6 +90,13 @@ pub fn execute(job: &Job, cancel: &CancelToken, progress: &mut dyn FnMut(Progres
         } => {
             let options = transfer::MoveOptions::default();
             return transfer::move_entries(sources, destination, cancel, progress, options);
+        }
+        Job::Extract { archive, target } => {
+            let limits = Limits::default();
+            return extract::extract_archive(archive, target, limits, cancel, progress);
+        }
+        Job::CreateArchive { sources, target } => {
+            return pack::create_archive(sources, target, cancel, progress);
         }
         Job::Trash { paths } => return trash_entries(paths, cancel, progress),
     };
