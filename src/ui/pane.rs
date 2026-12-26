@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ferrofiles::format::selection_summary;
-use ferrofiles::fs::{DirListing, FsError, list_dir};
+use ferrofiles::fs::{DirListing, FsError, list_dir, list_nearest_dir};
 use ferrofiles::model::{
     EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
     SortKey, SortOrder, ViewOptions, positions_of, visible_entries,
@@ -46,6 +46,8 @@ struct Inner {
     /// Selection belongs to the pane: each pane has its own.
     selection: gtk::MultiSelection,
     column_view: gtk::ColumnView,
+    /// The folder this pane was created for, until one has been opened.
+    initial_dir: PathBuf,
     state: RefCell<PaneState>,
     /// Full listing of the current folder, hidden entries included.
     entries: RefCell<Vec<FileEntry>>,
@@ -131,6 +133,7 @@ impl FilePane {
                 store,
                 selection,
                 column_view: column_view.clone(),
+                initial_dir: dir.to_path_buf(),
                 state: RefCell::new(PaneState::new()),
                 entries: RefCell::default(),
                 sort: Cell::new(view.sort),
@@ -226,7 +229,11 @@ impl FilePane {
             }
         });
 
-        pane.navigate(dir.to_path_buf());
+        // The folder may be gone since the last session: show the nearest
+        // one that exists rather than an empty tab.
+        pane.load(dir.to_path_buf(), NavKind::Visit, |dir| {
+            list_nearest_dir(dir)
+        });
         pane
     }
 
@@ -298,6 +305,19 @@ impl FilePane {
     /// The folder shown, once one has been opened successfully.
     pub fn dir(&self) -> Option<PathBuf> {
         self.inner.state.borrow().current().map(Path::to_path_buf)
+    }
+
+    /// The folder to reopen in the next session: the one shown, or the one
+    /// asked for if it has not been opened (still loading, or no access).
+    pub fn session_dir(&self) -> PathBuf {
+        self.dir().unwrap_or_else(|| self.inner.initial_dir.clone())
+    }
+
+    pub fn view(&self) -> ViewOptions {
+        ViewOptions {
+            show_hidden: self.inner.show_hidden.get(),
+            sort: self.inner.sort.get(),
+        }
     }
 
     pub fn parent(&self) -> Option<PathBuf> {
@@ -437,6 +457,16 @@ impl FilePane {
 
     /// Starts loading `dir` on a worker thread; the UI stays responsive.
     fn open(&self, dir: PathBuf, kind: NavKind) {
+        self.load(dir, kind, |dir| (dir.to_path_buf(), list_dir(dir)));
+    }
+
+    /// `read` returns the folder it listed, which may differ from `dir`.
+    fn load(
+        &self,
+        dir: PathBuf,
+        kind: NavKind,
+        read: fn(&Path) -> (PathBuf, Result<DirListing, FsError>),
+    ) {
         let id = self.inner.requests.borrow_mut().begin();
 
         // Show the spinner only if loading takes a noticeable time, so fast
@@ -452,19 +482,25 @@ impl FilePane {
         glib::spawn_future_local(async move {
             let worker_dir = dir.clone();
             // The worker gets only plain Rust data, never GTK objects.
-            let result = gio::spawn_blocking(move || list_dir(&worker_dir))
+            let (opened, result) = gio::spawn_blocking(move || read(&worker_dir))
                 .await
                 .unwrap_or_else(|_| {
-                    Err(FsError::Io {
+                    let error = FsError::Io {
                         path: dir.clone(),
                         source: std::io::Error::other("directory reader stopped unexpectedly"),
-                    })
+                    };
+                    (dir.clone(), Err(error))
                 });
 
             let Some(pane) = weak.upgrade() else { return };
             // A newer navigation started meanwhile: drop this stale result.
             if pane.inner.requests.borrow_mut().finish(id) {
-                pane.apply(dir, kind, result);
+                let moved = opened != dir && result.is_ok();
+                pane.apply(opened, kind, result);
+                if moved {
+                    let text = format!("“{}” no longer exists", dir.display());
+                    pane.show_message(&text, true);
+                }
             }
         });
     }

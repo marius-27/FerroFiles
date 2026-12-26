@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use ferrofiles::config::{self, Preferences};
+use ferrofiles::config::{self, Preferences, Session};
 use ferrofiles::format::format_size;
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -12,6 +12,7 @@ use super::pane::FilePane;
 use super::pane_tabs::PaneTabs;
 use super::preferences;
 use super::progress_panel::ProgressPanel;
+use super::session;
 use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
 use std::cell::RefCell;
@@ -37,13 +38,16 @@ pub(super) struct Panes {
 #[derive(Clone)]
 pub(super) struct SettingsDirs {
     pub(super) config: PathBuf,
+    pub(super) state: PathBuf,
 }
 
 impl SettingsDirs {
-    /// The user's XDG folders, e.g. `~/.config/ferrofiles`.
+    /// The user's XDG folders, e.g. `~/.config/ferrofiles` and
+    /// `~/.local/state/ferrofiles`.
     fn user() -> Self {
         Self {
             config: glib::user_config_dir().join("ferrofiles"),
+            state: glib::user_state_dir().join("ferrofiles"),
         }
     }
 }
@@ -283,17 +287,31 @@ pub(super) fn create(
     dirs: SettingsDirs,
 ) -> (gtk::ApplicationWindow, Rc<Panes>) {
     let preferences = config::load::<Preferences>(&dirs.config.join(Preferences::FILE_NAME));
+    let session_path = dirs.state.join(Session::FILE_NAME);
+    // Only the first window restores and saves the session, so that a second
+    // one does not replace it.
+    let owns_session = app.windows().is_empty();
+    let saved = if owns_session && preferences.value.restore_session {
+        config::load::<Session>(&session_path)
+    } else {
+        config::Loaded {
+            value: Session::default(),
+            problem: None,
+        }
+    };
+    let session = saved.value.cleaned();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("FerroFiles")
-        .default_width(1280)
-        .default_height(800)
+        .default_width(session.window.width)
+        .default_height(session.window.height)
+        .maximized(session.window.maximized)
         .build();
 
     let nav = NavButtons::new();
     let (header, search, preferences_button) = header_bar(&nav);
     window.set_titlebar(Some(&header));
-    let (view, panes) = dual_pane_view(nav, dirs, preferences.value);
+    let (view, panes) = dual_pane_view(nav, dirs, preferences.value, session);
     window.set_child(Some(&view));
     connect_search(&search, &panes);
     let weak = Rc::downgrade(&panes);
@@ -305,6 +323,12 @@ pub(super) fn create(
     if let Some(problem) = preferences.problem {
         let message = format!("Using default preferences: {problem}");
         panes.active_pane().show_message(&message, true);
+    } else if let Some(problem) = saved.problem {
+        let message = format!("Could not reopen the last tabs: {problem}");
+        panes.active_pane().show_message(&message, true);
+    }
+    if owns_session {
+        session::track(&window, &panes, session_path);
     }
     install_shortcuts(&window, &panes, &search);
     (window, panes)
@@ -425,14 +449,19 @@ fn dual_pane_view(
     nav: NavButtons,
     dirs: SettingsDirs,
     preferences: Preferences,
+    mut session: Session,
 ) -> (gtk::Box, Rc<Panes>) {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
         .unwrap_or_else(|| home.clone());
 
+    session.sides.resize_with(2, Default::default);
+    let side = |index: usize, default_dir| {
+        PaneTabs::new(&session.sides[index], default_dir, preferences.new_tabs)
+    };
     let panes = Rc::new(Panes {
-        sides: [&home, &right_dir].map(|dir| PaneTabs::new(dir, preferences.new_tabs)),
+        sides: [side(0, &home), side(1, &right_dir)],
         active: Cell::new(0),
         nav,
         actions: ActionBar::new(),
@@ -545,9 +574,9 @@ fn dual_pane_view(
             }
         });
     }
-    panes.activate(0);
-    let first = panes.sides[0].clone();
-    glib::idle_add_local_once(move || first.current().focus_list());
+    panes.activate(session.active_side);
+    let active = panes.active_side().clone();
+    glib::idle_add_local_once(move || active.current().focus_list());
 
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)

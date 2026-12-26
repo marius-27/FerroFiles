@@ -3,7 +3,9 @@
 //! belongs here: the files are plain text.
 
 mod preferences;
+mod session;
 mod store;
 
 pub use preferences::Preferences;
-pub use store::{Loaded, load, save};
+pub use session::{Session, SideState, TabState, WindowState};
+pub use store::{Loaded, load, save, save_unsynced};

@@ -10,7 +10,8 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Two independent panes with breadcrumbs, typed paths (`~` works), back/forward
   history, sorting by name, size, date or type, and a hidden-files toggle.
 - Independent tabs in each pane, each with its own folder and history.
-- Preferences for new tabs (hidden files, sorting).
+- Preferences for new tabs (hidden files, sorting). Open tabs and the window
+  size come back at the next start (this can be turned off).
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
 - Long copies and moves show progress and can be cancelled.
@@ -60,6 +61,11 @@ Preferences are saved in `~/.config/ferrofiles/config.toml` (or under
 `$XDG_CONFIG_HOME`). A missing file means default settings. An invalid file is
 ignored with a message; it is kept as `config.toml.invalid` when new
 preferences are saved.
+
+Open tabs and the window size are saved in
+`~/.local/state/ferrofiles/session.toml` (or under `$XDG_STATE_HOME`). Tabs
+whose folder no longer exists open its nearest existing parent. Back/forward
+history is not saved. Only the first window restores and saves its tabs.
 
 ## Known limitations (0.1.0)
 
@@ -161,3 +167,6 @@ hidden file):
 11. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
     folder, history and selection. Ctrl+W, the tab's close button and a middle
     click close it; the last tab of a pane stays.
+12. **Session:** open a few tabs, resize the window, close it and start again:
+    everything is back. Delete one of those folders first and its tab opens the
+    parent, with a message.

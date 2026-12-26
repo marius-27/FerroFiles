@@ -42,6 +42,16 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Loaded<T> {
 /// never half of it. A file that could not be understood is first kept as
 /// `<name>.invalid`, since it may hold settings the user typed by hand.
 pub fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> io::Result<()> {
+    replace(path, value, true)
+}
+
+/// Like [`save`], but does not wait for the disk, so it is quick enough to
+/// call often. For files whose loss in a power cut does not matter.
+pub fn save_unsynced<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> io::Result<()> {
+    replace(path, value, false)
+}
+
+fn replace<T: Serialize + DeserializeOwned>(path: &Path, value: &T, sync: bool) -> io::Result<()> {
     let text = toml::to_string(value).map_err(io::Error::other)?;
     // Follow a link (common for settings kept in a dotfiles folder) instead
     // of replacing it with a regular file.
@@ -63,14 +73,14 @@ pub fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> io::Resu
     }
 
     let temporary = with_suffix(&path, &format!(".{}.tmp", std::process::id()));
-    let written = write_new(&temporary, &text).and_then(|()| fs::rename(&temporary, &path));
+    let written = write_new(&temporary, &text, sync).and_then(|()| fs::rename(&temporary, &path));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
     written
 }
 
-fn write_new(path: &Path, text: &str) -> io::Result<()> {
+fn write_new(path: &Path, text: &str, sync: bool) -> io::Result<()> {
     // Left by a crashed run that had the same process id.
     let _ = fs::remove_file(path);
     // Folder names are private: only the user may read the file.
@@ -80,7 +90,10 @@ fn write_new(path: &Path, text: &str) -> io::Result<()> {
         .mode(0o600)
         .open(path)?;
     file.write_all(text.as_bytes())?;
-    file.sync_all()
+    if sync {
+        file.sync_all()?;
+    }
+    Ok(())
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {

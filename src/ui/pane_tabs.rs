@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use ferrofiles::config::{SideState, TabState};
 use ferrofiles::model::ViewOptions;
 use gtk::prelude::*;
 
@@ -35,7 +36,8 @@ struct Inner {
 }
 
 impl PaneTabs {
-    pub fn new(dir: &Path, view: ViewOptions) -> Self {
+    /// Opens the tabs of `state`, or one showing `default_dir` if it has none.
+    pub fn new(state: &SideState, default_dir: &Path, new_tab_view: ViewOptions) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("ff-pane");
 
@@ -63,7 +65,7 @@ impl PaneTabs {
                 root,
                 notebook,
                 tabs: RefCell::default(),
-                new_tab_view: Cell::new(view),
+                new_tab_view: Cell::new(new_tab_view),
                 on_changed: RefCell::default(),
             }),
         };
@@ -86,7 +88,14 @@ impl PaneTabs {
             }
         });
 
-        side.add_tab(dir);
+        for tab in &state.tabs {
+            side.add_tab(&tab.folder, tab.view);
+        }
+        if state.tabs.is_empty() {
+            side.add_tab(default_dir, new_tab_view);
+        }
+        let notebook = &side.inner.notebook;
+        notebook.set_current_page(u32::try_from(state.active_tab).ok());
         side
     }
 
@@ -137,10 +146,25 @@ impl PaneTabs {
         panes
     }
 
+    /// The open tabs, for the next session.
+    pub fn state(&self) -> SideState {
+        SideState {
+            active_tab: self.inner.notebook.current_page().unwrap_or(0) as usize,
+            tabs: self
+                .panes()
+                .iter()
+                .map(|pane| TabState {
+                    folder: pane.session_dir(),
+                    view: pane.view(),
+                })
+                .collect(),
+        }
+    }
+
     /// Opens a tab showing the current tab's folder and switches to it.
     pub fn duplicate_tab(&self) {
         let dir = self.current().dir().unwrap_or_else(gtk::glib::home_dir);
-        let page = self.add_tab(&dir);
+        let page = self.add_tab(&dir, self.inner.new_tab_view.get());
         self.inner.notebook.set_current_page(Some(page));
     }
 
@@ -157,8 +181,8 @@ impl PaneTabs {
         notebook.set_current_page(Some((current + step).rem_euclid(count) as u32));
     }
 
-    fn add_tab(&self, dir: &Path) -> u32 {
-        let pane = FilePane::new(dir, self.inner.new_tab_view.get());
+    fn add_tab(&self, dir: &Path, view: ViewOptions) -> u32 {
+        let pane = FilePane::new(dir, view);
 
         let title = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)

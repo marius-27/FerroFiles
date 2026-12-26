@@ -9,6 +9,7 @@ mod path_bar;
 mod preferences;
 mod progress_panel;
 mod search_view;
+mod session;
 mod shortcuts;
 #[cfg(test)]
 mod tests;

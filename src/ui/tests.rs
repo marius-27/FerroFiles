@@ -12,7 +12,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use tempfile::TempDir;
 
-use ferrofiles::config::Preferences;
+use ferrofiles::config::{Preferences, Session};
 use ferrofiles::model::{SortDirection, SortKey, SortOrder, ViewOptions};
 
 use super::pane::FilePane;
@@ -57,6 +57,7 @@ impl TestWindow {
             &app,
             SettingsDirs {
                 config: settings.join("config"),
+                state: settings.join("state"),
             },
         );
         window.present();
@@ -175,6 +176,7 @@ fn preferences_apply_to_new_tabs_and_next_start() {
 
     let sort = SortOrder::new(SortKey::Size, SortDirection::Descending);
     ui.panes.set_preferences(Preferences {
+        restore_session: false,
         new_tabs: ViewOptions {
             show_hidden: true,
             sort,
@@ -202,5 +204,56 @@ fn preferences_apply_to_new_tabs_and_next_start() {
     screenshot(&dialog().unwrap(), "preferences.png");
     ui.screenshot("restarted.png");
     dialog().unwrap().destroy();
+    ui.window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn session_comes_back_even_if_a_folder_is_gone() {
+    let (tmp, a, b) = folders();
+    let gone = b.join("gone");
+    fs::create_dir(&gone).unwrap();
+    let settings = tmp.path().join("settings");
+
+    let ui = TestWindow::open(&settings);
+    ui.go(&ui.panes.active_pane(), &gone);
+    ui.run(Command::NewTab);
+    ui.go(&ui.panes.active_pane(), tmp.path());
+    ui.run(Command::PreviousTab);
+    ui.run(Command::SwitchPane);
+    ui.go(&ui.panes.active_pane(), &a);
+    ui.window.close();
+    wait_for("the window to close", || !ui.window.is_visible());
+    ui.window.destroy();
+    fs::remove_dir(&gone).unwrap();
+
+    let ui = TestWindow::open(&settings);
+    assert_eq!(ui.panes.active.get(), 1);
+    assert_eq!(ui.panes.active_pane().dir(), Some(a));
+    let left: Vec<_> = ui.panes.sides[0]
+        .panes()
+        .iter()
+        .map(FilePane::dir)
+        .collect();
+    assert_eq!(left, [Some(b), Some(tmp.path().to_path_buf())]);
+    assert_eq!(ui.panes.sides[0].state().active_tab, 0);
+    ui.screenshot("session.png");
+    ui.window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn damaged_settings_do_not_stop_the_window() {
+    let (tmp, _, _) = folders();
+    let settings = tmp.path().join("settings");
+    let config = settings.join("config").join(Preferences::FILE_NAME);
+    let session = settings.join("state").join(Session::FILE_NAME);
+    for file in [&config, &session] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "not = [valid").unwrap();
+    }
+    let ui = TestWindow::open(&settings);
+    assert_eq!(ui.panes.preferences.get(), Preferences::default());
+    ui.screenshot("damaged.png");
     ui.window.destroy();
 }

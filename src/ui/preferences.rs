@@ -29,6 +29,9 @@ pub fn show(
     window.set_transient_for(parent);
     window.add_css_class("ff-dialog");
 
+    let restore = gtk::Switch::builder()
+        .active(current.restore_session)
+        .build();
     let hidden = gtk::Switch::builder()
         .active(current.new_tabs.show_hidden)
         .build();
@@ -48,6 +51,8 @@ pub fn show(
     content.set_margin_bottom(18);
     content.set_margin_start(18);
     content.set_margin_end(18);
+    content.append(&heading("Startup"));
+    content.append(&row("Reopen the last tabs", &restore));
     content.append(&heading("New tabs"));
     content.append(&row("Show hidden files", &hidden));
     content.append(&row("Sort by", &sort_key));
@@ -55,9 +60,11 @@ pub fn show(
     window.set_child(Some(&content));
 
     let changed = Rc::new({
+        let restore = restore.clone();
         let (hidden, sort_key, descending) = (hidden.clone(), sort_key.clone(), descending.clone());
         move || {
             let mut new = current;
+            new.restore_session = restore.is_active();
             new.new_tabs.show_hidden = hidden.is_active();
             new.new_tabs.sort.key = SORT_KEYS
                 .get(sort_key.selected() as usize)
@@ -71,7 +78,7 @@ pub fn show(
             on_change(new);
         }
     });
-    for switch in [&hidden, &descending] {
+    for switch in [&restore, &hidden, &descending] {
         let changed = changed.clone();
         switch.connect_active_notify(move |_| changed());
     }
