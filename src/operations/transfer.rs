@@ -24,6 +24,19 @@ use rustix::io::Errno;
 use super::job::{CancelToken, JobReport, Outcome, Progress};
 use crate::fs::{FsError, rename_noreplace};
 
+/// Waiting for the disk after every file is slow, about 1.5 ms each on an
+/// SSD. With more files than this, the disk is synced once at the end.
+const MAX_SYNCED_FILES: usize = 4;
+
+/// When copied data is forced to the disk. It always is before the copy is
+/// reported as done, and so before a move removes the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sync {
+    EachFile,
+    /// The caller syncs the whole filesystem after the last file.
+    AtTheEnd,
+}
+
 const CHUNK_SIZE: usize = 1024 * 1024;
 /// Progress is reported at most this often, so the UI is not flooded.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
@@ -103,7 +116,7 @@ impl<'a> Meter<'a> {
 /// Opens a regular file for reading. It was one when it was measured, but
 /// may have been replaced since: a link is not followed, and a pipe is
 /// refused instead of waiting for somebody to write to it.
-fn open_source(source: &Path) -> Step<(File, fs::Metadata)> {
+fn open_source(source: &Path) -> Step<File> {
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let input = OpenOptions::new()
         .read(true)
@@ -117,12 +130,17 @@ fn open_source(source: &Path) -> Step<(File, fs::Metadata)> {
             what: "copying special files (sockets, pipes, devices)",
         }));
     }
-    Ok((input, metadata))
+    Ok(input)
 }
 
 /// Copies the regular file `source` to `target`, which must not exist.
-pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> Step<()> {
-    let (mut input, metadata) = open_source(source)?;
+pub(crate) fn copy_file(
+    source: &Path,
+    target: &Path,
+    sync: Sync,
+    meter: &mut Meter<'_>,
+) -> Step<()> {
+    let mut input = open_source(source)?;
     let folder = target.parent().ok_or_else(|| {
         Stop::Failed(FsError::Unsupported {
             path: target.to_path_buf(),
@@ -134,10 +152,10 @@ pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> 
     let result = write_and_publish(
         source,
         &mut input,
-        &metadata,
         &temp_path,
         &mut output,
         target,
+        sync,
         meter,
     );
     if result.is_err() {
@@ -151,10 +169,10 @@ pub(crate) fn copy_file(source: &Path, target: &Path, meter: &mut Meter<'_>) -> 
 fn write_and_publish(
     source: &Path,
     input: &mut File,
-    metadata: &fs::Metadata,
     temp_path: &Path,
     output: &mut File,
     target: &Path,
+    sync: Sync,
     meter: &mut Meter<'_>,
 ) -> Step<()> {
     let mut buffer = vec![0; CHUNK_SIZE];
@@ -173,6 +191,7 @@ fn write_and_publish(
     }
 
     // Plain permission bits only: setuid/setgid/sticky are not copied.
+    let metadata = input.metadata().map_err(io_failure(source))?;
     let mode = metadata.permissions().mode() & 0o777;
     output
         .set_permissions(Permissions::from_mode(mode))
@@ -181,7 +200,9 @@ fn write_and_publish(
         // Best effort: some filesystems cannot store the time.
         let _ = output.set_modified(modified);
     }
-    output.sync_all().map_err(io_failure(temp_path))?;
+    if sync == Sync::EachFile {
+        output.sync_all().map_err(io_failure(temp_path))?;
+    }
     publish(temp_path, target)
 }
 
@@ -413,6 +434,12 @@ fn copy_plan(plan: &Plan, meter: &mut Meter<'_>) -> Step<()> {
 }
 
 fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step<()> {
+    let files = plan.items.iter().filter(|i| matches!(i, Item::File { .. }));
+    let sync = if files.count() > MAX_SYNCED_FILES {
+        Sync::AtTheEnd
+    } else {
+        Sync::EachFile
+    };
     for item in &plan.items {
         meter.check()?;
         match item {
@@ -424,7 +451,7 @@ fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step
             Item::File { relative, .. } => {
                 let source = join(&plan.source, relative);
                 let target = join(&plan.target, relative);
-                copy_file(&source, &target, meter)?;
+                copy_file(&source, &target, sync, meter)?;
                 created.record(target, false);
             }
             Item::Link {
@@ -437,6 +464,12 @@ fn copy_items(plan: &Plan, meter: &mut Meter<'_>, created: &mut Created) -> Step
                 created.record(target, false);
             }
         }
+    }
+    if sync == Sync::AtTheEnd {
+        meter.check()?;
+        let folder = File::open(&plan.target).map_err(io_failure(&plan.target))?;
+        rustix::fs::syncfs(&folder)
+            .map_err(|errno| io_failure(&plan.target)(io::Error::from(errno)))?;
     }
     // Folder permissions last (deepest first): a read-only folder must stay
     // writable until its contents have been copied.
@@ -714,7 +747,8 @@ mod tests {
     fn copy(source: &Path, target: &Path) -> Step<()> {
         let cancel = CancelToken::new();
         let mut progress = |_| {};
-        copy_file(source, target, &mut Meter::new(&cancel, &mut progress))
+        let mut meter = Meter::new(&cancel, &mut progress);
+        copy_file(source, target, Sync::EachFile, &mut meter)
     }
 
     fn leftovers(dir: &Path) -> Vec<String> {
@@ -772,7 +806,7 @@ mod tests {
         // Cancel as soon as the first chunk has been reported.
         let mut progress = move |_: Progress| stopper.cancel();
         let mut meter = Meter::new(&cancel, &mut progress);
-        let result = copy_file(&source, &target, &mut meter);
+        let result = copy_file(&source, &target, Sync::EachFile, &mut meter);
 
         assert!(matches!(result, Err(Stop::Cancelled)));
         assert!(!target.exists());
