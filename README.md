@@ -27,7 +27,9 @@ field, such as the path field, are left to the field.
 
 | Key | Action |
 | --- | --- |
-| Tab | Switch pane |
+| Tab | Switch pane (from a file list; elsewhere, next control) |
+| Shift+Tab | Previous control: from a file list to its path bar, tabs and the toolbar |
+| Ctrl+L | Type a path |
 | Enter | Open folder / open file in its default application |
 | Alt+Up | Parent folder |
 | Alt+Left / Alt+Right | Back / forward |
@@ -177,3 +179,7 @@ hidden file):
 13. **Live updates:** with a folder open, create, rename and delete files in it
     from a terminal. The list follows within a second or two, and the
     selection, scroll position and a half-typed path stay as they were.
+14. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
+    to reach every button; the focused control has a visible outline. With Orca
+    running, buttons with only an icon are read by name, and messages under the
+    list are announced.

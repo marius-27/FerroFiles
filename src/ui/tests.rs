@@ -225,6 +225,10 @@ fn session_comes_back_even_if_a_folder_is_gone() {
     let ui = TestWindow::open(&settings);
     assert_eq!(ui.panes.active.get(), 1);
     assert_eq!(ui.panes.active_pane().dir(), Some(a));
+    let list: gtk::ColumnView = find(ui.panes.active_pane().widget(), &|_| true).unwrap();
+    wait_for("the list to get the focus", || {
+        focused(&ui).is_ancestor(&list) || focused(&ui) == list
+    });
     let left: Vec<_> = ui.panes.sides[0]
         .panes()
         .iter()
@@ -377,8 +381,7 @@ fn updates_wait_for_hidden_tabs_and_spare_typed_paths() {
     wait_for("the tab to catch up", || first.summary().starts_with("3 "));
 
     // A path being typed survives an update.
-    let pencil: gtk::ToggleButton = find(first.widget(), &|_| true).unwrap();
-    pencil.set_active(true);
+    ui.run(Command::EditPath);
     let field = || find(first.widget(), &|_: &gtk::Entry| true);
     wait_for("the path field", || field().is_some());
     let entry = field().unwrap();
@@ -417,5 +420,103 @@ fn properties_describe_the_selection_or_the_folder() {
     pane.selection().select_all();
     ui.run(Command::Properties);
     assert!(find_window("Properties").is_none(), "one item at a time");
+    ui.window.destroy();
+}
+
+fn focused(ui: &TestWindow) -> gtk::Widget {
+    gtk::prelude::GtkWindowExt::focus(&ui.window).expect("something has the focus")
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn every_control_can_be_reached_by_keyboard() {
+    let (tmp, a, _) = folders();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = ui.panes.active_pane();
+    ui.go(&pane, &a);
+    pane.selection().select_item(0, true);
+    pane.focus_list();
+
+    let mut names = Vec::new();
+    for _ in 0..60 {
+        ui.window.child_focus(gtk::DirectionType::TabBackward);
+        let widget = focused(&ui);
+        let name = widget.tooltip_text().or_else(|| {
+            let field = widget.ancestor(gtk::SearchEntry::static_type())?;
+            field.tooltip_text()
+        });
+        names.extend(name.map(String::from));
+    }
+    ui.screenshot("focus.png");
+    for expected in [
+        "Type a path",
+        "Show hidden files",
+        "Refresh (Ctrl+R)",
+        "Type a name",
+        "Preferences (Ctrl+,)",
+        "Rename (F2)",
+        "New tab (Ctrl+T)",
+    ] {
+        assert!(
+            names.iter().any(|name| name.starts_with(expected)),
+            "{expected} not reached: {names:?}"
+        );
+    }
+
+    // Leaving the path field gives the keyboard back to the list.
+    for leave in ["escape", "enter"] {
+        ui.run(Command::EditPath);
+        let field = || find(pane.widget(), &|_: &gtk::Entry| true);
+        wait_for("the path field", || field().is_some());
+        assert!(focused(&ui).is_ancestor(&field().unwrap()));
+        if leave == "enter" {
+            field().unwrap().emit_activate();
+        } else {
+            let pencil: gtk::ToggleButton = find(pane.widget(), &|_| true).unwrap();
+            pencil.set_active(false);
+        }
+        let list: gtk::ColumnView = find(pane.widget(), &|_| true).unwrap();
+        assert!(focused(&ui).is_ancestor(&list), "after {leave}");
+    }
+    ui.window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn controls_without_text_have_accessible_names() {
+    fn check(widget: &gtk::Widget, checked: &mut usize) {
+        let class = widget.type_().name();
+        // What GTK builds inside its own controls is not ours to name.
+        let ours = !class.contains("WindowControls") && !widget.is::<gtk::DropDown>();
+        let icon_only = widget
+            .downcast_ref::<gtk::Button>()
+            .is_some_and(|button| button.icon_name().is_some());
+        if icon_only
+            || widget.is::<gtk::SearchEntry>()
+            || widget.is::<gtk::Entry>()
+            || widget.is::<gtk::ColumnView>()
+            || widget.is::<gtk::ProgressBar>()
+        {
+            *checked += 1;
+            // SAFETY: a plain query on a live widget, on the GTK thread.
+            let has_label = unsafe {
+                gtk::ffi::gtk_test_accessible_has_property(
+                    widget.upcast_ref::<gtk::Accessible>().as_ptr(),
+                    gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                ) != glib::ffi::GFALSE
+            };
+            assert!(has_label, "{class} {:?} has no name", widget.tooltip_text());
+        }
+        let mut child = widget.first_child().filter(|_| ours);
+        while let Some(widget) = child {
+            check(&widget, checked);
+            child = widget.next_sibling();
+        }
+    }
+    let (tmp, _, _) = folders();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let mut checked = 0;
+    check(ui.window.upcast_ref(), &mut checked);
+    assert!(checked > 15, "only {checked} controls found");
     ui.window.destroy();
 }

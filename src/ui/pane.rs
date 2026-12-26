@@ -17,6 +17,7 @@ use super::entry_display;
 use super::file_object::FileObject;
 use super::path_bar::PathBar;
 use super::search_view::SearchView;
+use super::set_accessible_name;
 
 /// One file panel, the content of a tab: breadcrumb on top, folder contents
 /// below. Each pane keeps its own folder, selection and navigation state.
@@ -67,6 +68,8 @@ struct Inner {
     watch: RefCell<Option<DirWatch>>,
     /// Changes seen since the folder was last read.
     changes: RefCell<RefreshTimer>,
+    /// The list could not take the focus because it had no rows yet.
+    focus_when_filled: Cell<bool>,
     /// A timeout that will look at `changes` is running.
     refresh_scheduled: Cell<bool>,
     /// Page to return to if a load that showed the spinner fails.
@@ -120,14 +123,27 @@ impl FilePane {
         // The path bar needs to call back into the pane, which does not exist
         // yet; a weak handle filled in below breaks the reference cycle.
         let weak_pane: Rc<RefCell<std::rc::Weak<Inner>>> = Rc::default();
-        let path_bar = PathBar::new({
+        let go = {
             let weak_pane = weak_pane.clone();
             move |target| {
                 if let Some(inner) = weak_pane.borrow().upgrade() {
-                    FilePane { inner }.navigate(target);
+                    let pane = FilePane { inner };
+                    // The clicked button is replaced by the new path; keep
+                    // the keyboard somewhere useful.
+                    pane.focus_list();
+                    pane.navigate(target);
                 }
             }
-        });
+        };
+        let edit_done = {
+            let weak_pane = weak_pane.clone();
+            move || {
+                if let Some(inner) = weak_pane.borrow().upgrade() {
+                    FilePane { inner }.focus_list();
+                }
+            }
+        };
+        let path_bar = PathBar::new(go, edit_done);
 
         root.append(path_bar.widget());
         root.append(&stack);
@@ -152,6 +168,7 @@ impl FilePane {
                 watch: RefCell::default(),
                 changes: RefCell::default(),
                 refresh_scheduled: Cell::new(false),
+                focus_when_filled: Cell::new(false),
                 page_before_loading: RefCell::default(),
                 stack,
                 search,
@@ -169,6 +186,7 @@ impl FilePane {
             .tooltip_text("Show hidden files")
             .active(view.show_hidden)
             .build();
+        set_accessible_name(&hidden_toggle, "Show hidden files");
         hidden_toggle.add_css_class("flat");
         hidden_toggle.add_css_class("ff-path-edit");
         let weak = pane.downgrade();
@@ -359,7 +377,26 @@ impl FilePane {
         if self.searching() {
             self.inner.search.focus_list();
         } else {
-            self.inner.column_view.grab_focus();
+            let focused = self.inner.store.n_items() > 0 && self.inner.column_view.grab_focus();
+            self.inner.focus_when_filled.set(!focused);
+        }
+    }
+
+    /// Gives the list the focus it could not take while empty, unless the
+    /// user has moved elsewhere since.
+    fn focus_if_waiting(&self) {
+        if self.inner.store.n_items() == 0 || !self.inner.focus_when_filled.take() {
+            return;
+        }
+        let root = &self.inner.root;
+        let focus = root.root().and_then(|window| window.focus());
+        let still_here = focus.is_none_or(|widget| {
+            let tabs = root.ancestor(gtk::Notebook::static_type());
+            let in_tabs = tabs.is_some_and(|tabs| widget == tabs || widget.is_ancestor(&tabs));
+            in_tabs && !widget.is::<gtk::Text>()
+        });
+        if still_here {
+            self.focus_list();
         }
     }
 
@@ -424,6 +461,10 @@ impl FilePane {
             }
         }
         selection_summary(selected, total, bytes)
+    }
+
+    pub fn edit_path(&self) {
+        self.inner.path_bar.start_edit();
     }
 
     pub fn go_back(&self) {
@@ -541,6 +582,8 @@ impl FilePane {
                     self.inner.stack.set_visible_child_name("list");
                 }
                 self.inner.state.borrow_mut().complete(dir.clone(), kind);
+                let name = format!("Files in {}", dir.display());
+                set_accessible_name(&self.inner.column_view, &name);
                 // Leave the path bar alone: a path may be being typed there.
                 if kind != NavKind::AutoRefresh {
                     self.inner.path_bar.set_path(&dir);
@@ -720,6 +763,7 @@ impl FilePane {
 
         *self.inner.entries.borrow_mut() = listing.entries;
         self.rebuild();
+        self.focus_if_waiting();
     }
 
     /// Refills the list from the stored listing with the pane's current
@@ -826,6 +870,12 @@ impl FilePane {
             message.remove_css_class("error");
         }
         message.set_visible(true);
+        let priority = if is_error {
+            gtk::AccessibleAnnouncementPriority::High
+        } else {
+            gtk::AccessibleAnnouncementPriority::Medium
+        };
+        message.announce(text, priority);
     }
 
     /// Hides the current message, then shows one that was waiting for the
@@ -865,6 +915,8 @@ fn file_columns(selection: &impl IsA<gtk::SelectionModel>, sort: SortOrder) -> g
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("ff-file-list");
     view.set_vexpand(true);
+    // Tab leaves the list instead of walking through its cells.
+    view.set_tab_behavior(gtk::ListTabBehavior::Item);
 
     // Each column gets a sorter only so its header becomes clickable and
     // shows the arrow; the pane does the actual sorting (folders first etc.).

@@ -14,6 +14,7 @@ use super::preferences;
 use super::progress_panel::ProgressPanel;
 use super::properties;
 use super::session;
+use super::set_accessible_name;
 use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
 use std::cell::RefCell;
@@ -150,6 +151,7 @@ impl NavButtons {
         let button = |icon: &str, tooltip: &str, command: Option<Command>| {
             let button = gtk::Button::from_icon_name(icon);
             button.set_tooltip_text(Some(&with_key(tooltip, command)));
+            set_accessible_name(&button, tooltip);
             button.add_css_class("ff-nav-button");
             button
         };
@@ -207,7 +209,7 @@ impl ActionBar {
         let rename = button("document-edit-symbolic", "Rename");
         let new_folder = button("folder-new-symbolic", "New folder");
         let trash = button("user-trash-symbolic", "Move to Trash");
-        let properties = button("dialog-information-symbolic", "Properties");
+        let properties = button("document-properties-symbolic", "Properties");
         for (button, text, command) in [
             (&copy, "Copy the selection to the other pane", Command::Copy),
             (
@@ -343,6 +345,9 @@ pub(super) fn create(
         session::track(&window, &panes, session_path);
     }
     install_shortcuts(&window, &panes, &search);
+    // Otherwise GTK focuses the first control of the window, which would
+    // activate the left side.
+    panes.active_side().focus_tabs();
     (window, panes)
 }
 
@@ -356,6 +361,13 @@ fn typing(window: &gtk::Window) -> bool {
         widget = current.parent();
     }
     false
+}
+
+/// True if Tab should switch panes: a file list has the focus, or nothing.
+fn in_file_list(window: &gtk::Window) -> bool {
+    gtk::prelude::GtkWindowExt::focus(window).is_none_or(|widget| {
+        widget.is::<gtk::ColumnView>() || widget.ancestor(gtk::ColumnView::static_type()).is_some()
+    })
 }
 
 /// Window-wide shortcuts, handled before the focused widget sees the key
@@ -378,6 +390,9 @@ fn install_shortcuts(
             Some(_) if command == Command::Find && !typing(window.upcast_ref()) => {
                 search.grab_focus();
                 glib::Propagation::Stop
+            }
+            Some(_) if command == Command::SwitchPane && !in_file_list(window.upcast_ref()) => {
+                glib::Propagation::Proceed
             }
             Some(panes) if !typing(window.upcast_ref()) => run_command(&panes, command),
             _ => glib::Propagation::Proceed,
@@ -409,6 +424,10 @@ pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagat
         }
         Command::PreviousTab => {
             panes.active_side().cycle(-1);
+            return glib::Propagation::Stop;
+        }
+        Command::EditPath => {
+            panes.active_pane().edit_path();
             return glib::Propagation::Stop;
         }
         Command::Preferences => {
@@ -684,11 +703,13 @@ fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Butto
         .tooltip_text("Type a name or part of it, then Enter. Wildcards: *.rs, photo-??.jpg")
         .hexpand(true)
         .build();
+    set_accessible_name(&search, "Search in this folder and below");
     search.add_css_class("ff-search");
     header.set_title_widget(Some(&search));
 
-    let preferences = gtk::Button::from_icon_name("preferences-system-symbolic");
+    let preferences = gtk::Button::from_icon_name("emblem-system-symbolic");
     preferences.set_tooltip_text(Some(&with_key("Preferences", Some(Command::Preferences))));
+    set_accessible_name(&preferences, "Preferences");
     preferences.add_css_class("flat");
     header.pack_end(&preferences);
 

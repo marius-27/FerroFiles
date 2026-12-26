@@ -17,6 +17,13 @@ mod tests;
 pub mod window;
 
 use gtk::gdk;
+use gtk::prelude::*;
+
+/// Names `widget` for screen readers. Needed where no visible text does it,
+/// such as buttons with only an icon.
+fn set_accessible_name(widget: &impl IsA<gtk::Accessible>, name: &str) {
+    widget.update_property(&[gtk::accessible::Property::Label(name)]);
+}
 
 /// Loads the application stylesheet and prefers the dark variant of the theme.
 pub fn load_css() {
