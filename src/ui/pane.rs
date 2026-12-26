@@ -843,6 +843,7 @@ impl FilePane {
             | FsError::VerificationFailed { .. }
             | FsError::SourceChanged { .. }
             | FsError::SourceNotRemoved { .. }
+            | FsError::Archive { .. }
             | FsError::InvalidName { .. } => "Cannot open folder",
         };
         self.inner.error_title.set_text(title);

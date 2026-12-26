@@ -22,6 +22,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
   every new name. Nothing is renamed while any name collides or is invalid.
 - Compare the folders of the two panes by name, type, size and date and, on
   request, by reading the files. Nothing is changed.
+- Create ZIP archives, and view and extract them into a new folder.
 - Long copies and moves show progress and can be cancelled.
 - Recursive search by name below the current folder (`*` and `?` wildcards),
   with results as they are found. Activating a result opens its folder.
@@ -42,6 +43,8 @@ field, such as the path field, are left to the field.
 | Ctrl+R | Refresh |
 | F2 | Rename; with several items selected, preview and rename them all |
 | Shift+F2 | Compare the folders of the two panes |
+| Alt+F5 | Create a ZIP archive of the selection in the other pane |
+| Alt+F9 | View the selected archive and extract it to the other pane |
 | F5 | Copy to the other pane |
 | F6 | Move to the other pane |
 | F7 | New folder |
@@ -64,6 +67,12 @@ Mouse back/forward side buttons also work in each pane.
   source. If the source cannot be removed, that is reported and the copy stays.
 - Symbolic links are copied as links and never followed. Copying a folder into
   itself is refused.
+- Archives are extracted into a new folder that appears only when everything
+  succeeded. An archive is refused as a whole, before anything is written, if
+  any entry has an absolute path or `..`, is a link leading outside, goes
+  through a link, is a special file, or appears twice; also if its contents
+  would not fit on the disk or are suspiciously large (over 1 GiB and over 200
+  times the archive).
 - The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
   trash, the operation fails and the files stay where they are.
 
@@ -102,6 +111,10 @@ history is not saved. Only the first window restores and saves its tabs.
 - **Comparing folders** looks at their direct entries, not inside subfolders,
   and does not follow links. The same size and date does not mean the same
   content; only “Compare contents” tells.
+- **Archives:** only ZIP, without passwords, using “deflate” or no compression.
+  An archive cannot be changed, browsed like a folder or extracted in part.
+  Names that are not UTF-8 cannot be stored, dates are kept to two seconds, and
+  extracted files are never writable by other users.
 - **Properties are read-only:** permissions and ownership cannot be changed,
   and the total size of a folder is not calculated.
 - **Accessibility** covers keyboard use, names for screen readers and text
@@ -248,31 +261,33 @@ hidden file):
    equal names, then a good one.
 5. **Compare:** with two different folders, Shift+F2 lists what differs.
    “Compare contents” reads files of the same size; closing the window stops it.
-6. **Copy / move:** with two different folders, F5 and F6 show source and
+6. **Archives:** Alt+F5 makes a ZIP of the selection in the other pane; Alt+F9
+   on it shows the contents and extracts them. Open it in another program too.
+7. **Copy / move:** with two different folders, F5 and F6 show source and
    destination before starting. Repeating a copy reports "already exists" and
    changes nothing.
-7. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
+8. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
    percent and bytes; Cancel or Esc leaves nothing partial in the destination.
-8. **Trash:** Delete asks first, then the items appear in the desktop's trash
+9. **Trash:** Delete asks first, then the items appear in the desktop's trash
    (Dolphin/Nautilus `trash:/`) with their original location and can be
    restored. Repeat on a USB stick: it should use the stick's
    `.Trash-<uid>` folder, or report that no trash is available there.
-9. **Errors:** open a folder without permission (for example `/root`); an
+10. **Errors:** open a folder without permission (for example `/root`); an
    error appears and the pane stays usable.
-10. **Open file:** Enter on a file opens it in its default application.
-11. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
+11. **Open file:** Enter on a file opens it in its default application.
+12. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
     search runs, and Stop or Esc ends it. Activating a result shows it selected
     in its folder. While results are shown, Copy/Move/Rename/Trash are disabled.
-12. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
+13. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
     folder, history and selection. Ctrl+W, the tab's close button and a middle
     click close it; the last tab of a pane stays.
-13. **Session:** open a few tabs, resize the window, close it and start again:
+14. **Session:** open a few tabs, resize the window, close it and start again:
     everything is back. Delete one of those folders first and its tab opens the
     parent, with a message.
-14. **Live updates:** with a folder open, create, rename and delete files in it
+15. **Live updates:** with a folder open, create, rename and delete files in it
     from a terminal. The list follows within a second or two, and the
     selection, scroll position and a half-typed path stay as they were.
-15. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
+16. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
     to reach every button; the focused control has a visible outline. With Orca
     running, buttons with only an icon are read by name, and messages under the
     list are announced.

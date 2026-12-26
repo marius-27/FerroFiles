@@ -11,7 +11,7 @@ use ferrofiles::operations::CancelToken;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use super::{entry_display, set_accessible_name};
+use super::{entry_display, table};
 
 /// What reading a pair of files showed.
 #[derive(Clone)]
@@ -79,15 +79,14 @@ impl State {
     fn refresh(&self) {
         let rows = self.rows.borrow();
         let only_differences = self.hide_same.is_active();
-        let shown: Vec<glib::BoxedAnyObject> = rows
+        let shown = rows
             .iter()
             // An error is not "the same", so it stays visible.
             .filter(|row| {
                 !only_differences || row.differs() || matches!(row.content, Some(Content::Error(_)))
             })
-            .map(|row| glib::BoxedAnyObject::new(row.clone()))
-            .collect();
-        self.shown.splice(0, self.shown.n_items(), &shown);
+            .cloned();
+        table::fill(&self.shown, shown);
         self.read.set_sensitive(!self.unread().is_empty());
         self.status.set_text(&summary(&rows));
     }
@@ -170,7 +169,7 @@ pub fn show(parent: Option<&gtk::Window>, left: PathBuf, right: PathBuf) {
     content.append(&state.hide_same);
     content.append(
         &gtk::ScrolledWindow::builder()
-            .child(&table(&state.shown))
+            .child(&table::new(&state.shown, "Compared entries", &columns()))
             .vexpand(true)
             .build(),
     );
@@ -292,10 +291,7 @@ fn read_contents(state: Rc<State>) {
     });
 }
 
-fn table(rows: &gio::ListStore) -> gtk::ColumnView {
-    let view = gtk::ColumnView::new(Some(gtk::NoSelection::new(Some(rows.clone()))));
-    view.add_css_class("ff-preview");
-    set_accessible_name(&view, "Compared entries");
+fn columns() -> [gtk::ColumnViewColumn; 4] {
     let side = |entry: &Option<FileEntry>| match entry {
         Some(entry) if entry.is_dir() => "Folder".to_owned(),
         Some(entry) => format!(
@@ -306,46 +302,10 @@ fn table(rows: &gio::ListStore) -> gtk::ColumnView {
         None => "—".to_owned(),
     };
     let name = |row: &Row| row.entry.name.to_string_lossy().into_owned();
-    view.append_column(&column("Name", true, name));
-    view.append_column(&column("Left", false, move |row| side(&row.entry.left)));
-    view.append_column(&column("Right", false, move |row| side(&row.entry.right)));
-    view.append_column(&column("Result", true, Row::text));
-    view
-}
-
-fn column(
-    title: &str,
-    expand: bool,
-    text: impl Fn(&Row) -> String + 'static,
-) -> gtk::ColumnViewColumn {
-    let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, object| {
-        if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
-            let label = gtk::Label::builder()
-                .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::Middle)
-                .build();
-            item.set_child(Some(&label));
-        }
-    });
-    factory.connect_bind(move |_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let label = item.child().and_downcast::<gtk::Label>();
-        let row = item.item().and_downcast::<glib::BoxedAnyObject>();
-        if let (Some(label), Some(row)) = (label, row) {
-            let text = text(&row.borrow::<Row>());
-            label.set_text(&text);
-            label.set_tooltip_text(Some(&text));
-        }
-    });
-    let column = gtk::ColumnViewColumn::new(Some(title), Some(factory));
-    column.set_resizable(true);
-    if expand {
-        column.set_expand(true);
-    } else {
-        column.set_fixed_width(210);
-    }
-    column
+    [
+        table::column("Name", None, name),
+        table::column("Left", Some(210), move |row: &Row| side(&row.entry.left)),
+        table::column("Right", Some(210), move |row: &Row| side(&row.entry.right)),
+        table::column("Result", None, Row::text),
+    ]
 }

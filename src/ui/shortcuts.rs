@@ -32,6 +32,10 @@ pub enum Command {
     Properties,
     /// Compares the folders of the two panes.
     Compare,
+    /// Creates a ZIP archive from the selection.
+    CreateArchive,
+    /// Shows and extracts the selected archive.
+    Extract,
     /// Types a path in the path bar.
     EditPath,
 }
@@ -46,6 +50,8 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("<Control>r", Command::Refresh),
     ("F2", Command::Rename),
     ("<Shift>F2", Command::Compare),
+    ("<Alt>F5", Command::CreateArchive),
+    ("<Alt>F9", Command::Extract),
     ("F5", Command::Copy),
     ("F6", Command::Move),
     ("F7", Command::NewFolder),
@@ -77,6 +83,8 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Control>comma" => "Ctrl+,",
         "<Alt>Return" => "Alt+Enter",
         "<Shift>F2" => "Shift+F2",
+        "<Alt>F5" => "Alt+F5",
+        "<Alt>F9" => "Alt+F9",
         "Escape" => "Esc",
         other => other,
     })

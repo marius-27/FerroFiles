@@ -532,6 +532,84 @@ fn comparing_shows_differences_and_reads_contents_on_request() {
     ui.screenshot("main-compare.png");
 }
 
+#[gtk::test]
+#[ignore = "needs a display"]
+fn archives_are_created_shown_and_extracted() {
+    let (tmp, a, b) = folders();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let (left, right) = (ui.panes.sides[0].current(), ui.panes.sides[1].current());
+    ui.go(&left, &a);
+    ui.go(&right, &b);
+    let press = |window: &gtk::Window, label: &str| {
+        let button = find(window, &|b: &gtk::Button| {
+            b.label().as_deref() == Some(label)
+        });
+        let button = button.unwrap();
+        assert!(button.is_sensitive(), "{label}");
+        button.emit_clicked();
+    };
+
+    left.selection().select_all();
+    ui.run(Command::CreateArchive);
+    let dialog = find_window("Create ZIP archive").expect("the name dialog");
+    screenshot(&dialog, "create-archive.png");
+    press(&dialog, "Create");
+    let made = b.join("alpha.zip");
+    wait_for("the archive", || {
+        right.selected_paths() == [made.clone()].into()
+    });
+
+    ui.run(Command::SwitchPane);
+    ui.go(&left, &b);
+    ui.go(&right, &b);
+    right.selection().select_item(0, true);
+    ui.run(Command::Extract);
+    let dialog = find_window("Extract archive").expect("the archive window");
+    let shows = |text: &str| find(&dialog, &|l: &gtk::Label| l.text() == text).is_some();
+    wait_for("the contents", || {
+        shows("2 entries, 3 B extracted") && shows("two.txt")
+    });
+    screenshot(&dialog, "extract.png");
+    press(&dialog, "Extract");
+    wait_for("the new folder", || {
+        right.selected_paths() == [b.join("alpha")].into()
+    });
+    assert_eq!(fs::read_to_string(b.join("alpha/two.txt")).unwrap(), "22");
+
+    // Not an archive: explained, and it cannot be extracted.
+    fs::write(b.join("0.7z"), b"7z\xbc\xaf\x27\x1c").unwrap();
+    wait_for("the other file", || right.selection().n_items() == 3);
+    let position = (0..3).find(|&position| {
+        right.selection().select_item(position, true);
+        right.selected_paths() == [b.join("0.7z")].into()
+    });
+    assert!(position.is_some());
+    ui.run(Command::Extract);
+    let dialog = find_window("Extract archive").expect("the archive window");
+    wait_for("the reason", || {
+        find(&dialog, &|l: &gtk::Label| {
+            l.text().contains("7z archives are not supported")
+        })
+        .is_some()
+    });
+    let extract = find(&dialog, &|b: &gtk::Button| {
+        b.label().as_deref() == Some("Extract")
+    });
+    assert!(!extract.unwrap().is_sensitive());
+    screenshot(&dialog, "extract-unsupported.png");
+    dialog.close();
+    let menu = find(&ui.window, &|b: &gtk::MenuButton| {
+        b.has_css_class("ff-archive")
+    })
+    .unwrap();
+    menu.popup();
+    wait_for("the menu", || {
+        ui.panes.active_pane().widget().is_mapped() && menu.is_active()
+    });
+    ui.screenshot("main-archive.png");
+    menu.popdown();
+}
+
 fn focused(ui: &TestWindow) -> gtk::Widget {
     gtk::prelude::GtkWindowExt::focus(&ui.window).expect("something has the focus")
 }

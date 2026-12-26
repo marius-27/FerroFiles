@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::names::NameProblem;
+use crate::archive::ArchiveProblem;
 
 /// Errors from filesystem access, always tied to the path involved.
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +51,12 @@ pub enum FsError {
     #[error("{what} is not supported for {}", path.display())]
     Unsupported { path: PathBuf, what: &'static str },
 
+    #[error("{}: {problem}", path.display())]
+    Archive {
+        path: PathBuf,
+        problem: ArchiveProblem,
+    },
+
     #[error("invalid name “{}”: {problem}", name.to_string_lossy())]
     InvalidName {
         name: OsString,
@@ -87,6 +94,7 @@ impl FsError {
             | Self::SameLocation { path }
             | Self::DestinationInsideSource { folder: path, .. }
             | Self::Unsupported { path, .. }
+            | Self::Archive { path, .. }
             | Self::VerificationFailed { path }
             | Self::SourceChanged { path }
             | Self::SourceNotRemoved { path, .. }

@@ -37,7 +37,7 @@ pub(crate) enum Sync {
     AtTheEnd,
 }
 
-const CHUNK_SIZE: usize = 1024 * 1024;
+pub(super) const CHUNK_SIZE: usize = 1024 * 1024;
 /// Progress is reported at most this often, so the UI is not flooded.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -56,7 +56,7 @@ impl From<FsError> for Stop {
 
 pub(crate) type Step<T> = Result<T, Stop>;
 
-fn io_failure(path: &Path) -> impl FnOnce(io::Error) -> Stop + '_ {
+pub(super) fn io_failure(path: &Path) -> impl FnOnce(io::Error) -> Stop + '_ {
     move |error| Stop::Failed(FsError::from_io(path, error))
 }
 
@@ -116,7 +116,7 @@ impl<'a> Meter<'a> {
 /// Opens a regular file for reading. It was one when it was measured, but
 /// may have been replaced since: a link is not followed, and a pipe is
 /// refused instead of waiting for somebody to write to it.
-fn open_source(source: &Path) -> Step<File> {
+pub(super) fn open_source(source: &Path) -> Step<File> {
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let input = OpenOptions::new()
         .read(true)
@@ -208,7 +208,7 @@ fn write_and_publish(
 
 /// Gives the finished temporary file its final name without replacing
 /// anything that exists there.
-fn publish(temp_path: &Path, target: &Path) -> Step<()> {
+pub(super) fn publish(temp_path: &Path, target: &Path) -> Step<()> {
     match rename_noreplace(temp_path, target) {
         Ok(()) => Ok(()),
         Err(Errno::EXIST) => Err(Stop::Failed(FsError::AlreadyExists {
@@ -238,7 +238,7 @@ fn publish(temp_path: &Path, target: &Path) -> Step<()> {
 }
 
 /// Creates a new, empty, hidden temporary file in `folder` (exclusively).
-fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
+pub(super) fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     for _ in 0..16 {
         let number = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -263,15 +263,15 @@ fn create_temp_file(folder: &Path) -> Step<(PathBuf, File)> {
 /// Identifies the content a file had when it was measured. The change time
 /// is left out: removing another hard link to the file updates it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Version {
+pub(super) struct Version {
     device: u64,
     inode: u64,
-    size: u64,
+    pub(super) size: u64,
     modified: (i64, i64),
 }
 
 impl Version {
-    fn of(metadata: &fs::Metadata) -> Self {
+    pub(super) fn of(metadata: &fs::Metadata) -> Self {
         Self {
             device: metadata.dev(),
             inode: metadata.ino(),
@@ -284,7 +284,7 @@ impl Version {
 /// One thing to create at the destination, relative to the copied root
 /// (an empty `relative` path is the root itself).
 #[derive(Debug)]
-enum Item {
+pub(super) enum Item {
     Folder { relative: PathBuf, mode: u32 },
     File { relative: PathBuf, version: Version },
     Link { relative: PathBuf, target: PathBuf },
@@ -292,15 +292,15 @@ enum Item {
 
 /// Everything a source contains, measured before anything is written.
 #[derive(Debug)]
-struct Plan {
-    source: PathBuf,
-    target: PathBuf,
-    items: Vec<Item>,
-    bytes: u64,
+pub(super) struct Plan {
+    pub(super) source: PathBuf,
+    pub(super) target: PathBuf,
+    pub(super) items: Vec<Item>,
+    pub(super) bytes: u64,
 }
 
 /// `base` joined with `relative`, where an empty `relative` means `base`.
-fn join(base: &Path, relative: &Path) -> PathBuf {
+pub(super) fn join(base: &Path, relative: &Path) -> PathBuf {
     if relative.as_os_str().is_empty() {
         base.to_path_buf()
     } else {
@@ -348,7 +348,7 @@ fn check_destination(source: &Path, destination: &Path) -> Step<PathBuf> {
 
 /// Walks `source` without following symbolic links. Unreadable folders and
 /// special files make the whole source fail before anything is written.
-fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
+pub(super) fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
     let mut plan = Plan {
         source: source.to_path_buf(),
         target,
@@ -398,18 +398,18 @@ fn plan(source: &Path, target: PathBuf, meter: &Meter<'_>) -> Step<Plan> {
 /// What this operation created, so a failed copy can be undone without
 /// touching anything else.
 #[derive(Default)]
-struct Created {
+pub(super) struct Created {
     paths: Vec<(PathBuf, bool)>,
 }
 
 impl Created {
-    fn record(&mut self, path: PathBuf, is_folder: bool) {
+    pub(super) fn record(&mut self, path: PathBuf, is_folder: bool) {
         self.paths.push((path, is_folder));
     }
 
     /// Removes created entries in reverse order. `remove_dir` only removes
     /// empty folders, so data that appeared from elsewhere is never deleted.
-    fn undo(self) {
+    pub(super) fn undo(self) {
         for (path, is_folder) in self.paths.into_iter().rev() {
             let _ = if is_folder {
                 fs::remove_dir(&path)
@@ -718,7 +718,7 @@ fn remove_source(plan: &Plan) -> Step<()> {
     Ok(())
 }
 
-fn record_stop(report: &mut JobReport, source: &Path, stop: Stop) {
+pub(super) fn record_stop(report: &mut JobReport, source: &Path, stop: Stop) {
     report.outcomes.push(match stop {
         Stop::Cancelled => {
             report.cancelled = true;
