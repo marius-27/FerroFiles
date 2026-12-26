@@ -473,13 +473,63 @@ fn several_items_are_renamed_only_as_previewed() {
     screenshot(&dialog, "batch-rename.png");
     assert!(a.join("one.txt").exists(), "a preview changes nothing");
     button().emit_clicked();
+    // Selected when the job is over and the folder was read again.
+    let renamed = ["item 1.txt", "item 2.txt", "item 3.txt"].map(|name| a.join(name));
     wait_for("the renamed files", || {
-        pane.selected_count() == 3 && a.join("item 1.txt").exists()
+        pane.selected_paths() == renamed.clone().into()
     });
     // In list order: one, three, two.
     assert_eq!(fs::read_to_string(a.join("item 2.txt")).unwrap(), "3");
     assert_eq!(fs::read_to_string(a.join("item 3.txt")).unwrap(), "22");
     assert_eq!(fs::read_to_string(a.join("1 .txt")).unwrap(), "in the way");
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn comparing_shows_differences_and_reads_contents_on_request() {
+    let (tmp, a, b) = folders();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = |side: usize| ui.panes.sides[side].current();
+    ui.go(&pane(0), &a);
+    ui.go(&pane(1), &a);
+    ui.run(Command::Compare);
+    let window = || find_window("Compare folders");
+    assert!(window().is_none(), "a folder is not compared with itself");
+
+    // Same size and date, but another content.
+    fs::write(b.join("one.txt"), "X").unwrap();
+    let date = fs::metadata(a.join("one.txt")).unwrap().modified().unwrap();
+    let file = fs::File::options().write(true).open(b.join("one.txt"));
+    file.unwrap().set_modified(date).unwrap();
+    fs::copy(a.join("two.txt"), b.join("two.txt")).unwrap();
+    fs::write(b.join("new.txt"), "").unwrap();
+    ui.go(&pane(1), &b);
+    ui.run(Command::Compare);
+
+    let dialog = window().expect("the comparison");
+    let shows = |text: &str| find(&dialog, &|l: &gtk::Label| l.text() == text).is_some();
+    wait_for("the listing", || {
+        shows("Same size and date") && shows("Only right")
+    });
+    assert!(shows("1 different, 0 with the same content, 2 not known"));
+    let read = find(&dialog, &|b: &gtk::Button| {
+        b.label().as_deref() == Some("Compare contents")
+    });
+    read.unwrap().emit_clicked();
+    wait_for("the contents", || {
+        shows("Different content") && shows("Same content")
+    });
+    assert!(shows("2 different, 1 with the same content, 0 not known"));
+    screenshot(&dialog, "compare.png");
+
+    let only = find(&dialog, &|_: &gtk::CheckButton| true).unwrap();
+    only.set_active(true);
+    wait_for("the filter", || {
+        !shows("Same content") && shows("Only right")
+    });
+    dialog.close();
+    wait_for("closing", || window().is_none());
+    ui.screenshot("main-compare.png");
 }
 
 fn focused(ui: &TestWindow) -> gtk::Widget {
@@ -513,7 +563,7 @@ fn every_control_can_be_reached_by_keyboard() {
         "Refresh (Ctrl+R)",
         "Type a name",
         "Preferences (Ctrl+,)",
-        "Rename (F2)",
+        "Rename the selection (F2)",
         "New tab (Ctrl+T)",
     ] {
         assert!(
