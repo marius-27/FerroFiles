@@ -1,0 +1,46 @@
+# Build and install for the current user, from the project folder:
+#   flatpak run org.flatpak.Builder --user --install --force-clean \
+#     flatpak-build flatpak/io.github.marius_27.FerroFiles.yml
+id: io.github.marius_27.FerroFiles
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ferrofiles
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # A file manager needs the user's files. "host" leaves out the system
+  # folders /usr, /etc and others, which appear below /run/host, as well as
+  # /tmp. There is no network access.
+  - --filesystem=host
+  - --filesystem=/tmp
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/ferrofiles/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+modules:
+  - name: ferrofiles
+    buildsystem: simple
+    build-commands:
+      - make build
+      - make install-files PREFIX=/app
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .idea
+          - .flatpak-builder
+          - flatpak-build
+          - flatpak-repo
+          - target
+          - TotalCommanderLinux
+      - cargo-sources.json

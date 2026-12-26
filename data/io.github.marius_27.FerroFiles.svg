@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a4532f"/>
+      <stop offset="1" stop-color="#8a4325"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e08a62"/>
+      <stop offset="1" stop-color="#c8714a"/>
+    </linearGradient>
+  </defs>
+  <!-- folder: back with its tab, then two panes in front -->
+  <path fill="url(#back)" d="M18 20h30a8 8 0 0 1 6.4 3.2L60 31h50a8 8 0 0 1 8 8v61a8 8 0 0 1-8 8H18a8 8 0 0 1-8-8V28a8 8 0 0 1 8-8z"/>
+  <rect x="10" y="42" width="108" height="68" rx="8" fill="url(#front)"/>
+  <rect x="18" y="50" width="43" height="52" rx="4" fill="#1f252e"/>
+  <rect x="67" y="50" width="43" height="52" rx="4" fill="#1f252e"/>
+  <g fill="#e6e8eb">
+    <rect x="24" y="58" width="31" height="5" rx="2.5"/>
+    <rect x="24" y="82" width="22" height="5" rx="2.5"/>
+    <rect x="73" y="58" width="24" height="5" rx="2.5"/>
+    <rect x="73" y="70" width="31" height="5" rx="2.5"/>
+  </g>
+  <rect x="24" y="70" width="31" height="5" rx="2.5" fill="#e08a62"/>
+</svg>

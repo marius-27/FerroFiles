@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=FerroFiles
+GenericName=File Manager
+GenericName[ro]=Manager de fișiere
+Comment=Manage files in two panes side by side
+Comment[ro]=Gestionează fișiere în două panouri alăturate
+Exec=ferrofiles
+Icon=io.github.marius_27.FerroFiles
+Terminal=false
+Categories=GTK;System;FileTools;FileManager;
+Keywords=files;folders;copy;move;dual;pane;commander;
+Keywords[ro]=fișiere;foldere;copiere;mutare;panouri;
+StartupNotify=true

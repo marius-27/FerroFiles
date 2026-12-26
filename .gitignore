@@ -3,3 +3,7 @@
 .idea/
 .env
 *.log
+/.flatpak-builder/
+/flatpak-build/
+/flatpak-repo/
+*.flatpak
