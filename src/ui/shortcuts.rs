@@ -36,6 +36,8 @@ pub enum Command {
     CreateArchive,
     /// Shows and extracts the selected archive.
     Extract,
+    /// Opens the window for files on a server.
+    Server,
     /// Types a path in the path bar.
     EditPath,
 }
@@ -66,6 +68,7 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("<Control><Shift>ISO_Left_Tab", Command::PreviousTab),
     ("<Control>Page_Up", Command::PreviousTab),
     ("<Control>comma", Command::Preferences),
+    ("<Control>k", Command::Server),
     ("<Control>l", Command::EditPath),
     ("<Alt>Return", Command::Properties),
     ("<Alt>KP_Enter", Command::Properties),
@@ -85,6 +88,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Shift>F2" => "Shift+F2",
         "<Alt>F5" => "Alt+F5",
         "<Alt>F9" => "Alt+F9",
+        "<Control>k" => "Ctrl+K",
         "Escape" => "Esc",
         other => other,
     })

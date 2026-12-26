@@ -16,9 +16,12 @@ finish-args:
   - --device=dri
   # A file manager needs the user's files. "host" leaves out the system
   # folders /usr, /etc and others, which appear below /run/host, as well as
-  # /tmp. There is no network access.
+  # /tmp.
   - --filesystem=host
   - --filesystem=/tmp
+  # Only for servers the user connects to (SFTP), with their SSH keys.
+  - --share=network
+  - --socket=ssh-auth
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin

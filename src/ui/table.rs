@@ -3,13 +3,22 @@
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
-/// A table of the [`glib::BoxedAnyObject`]s in `rows`.
+/// A table of the [`glib::BoxedAnyObject`]s in `rows`, only to look at.
 pub fn new(
     rows: &gio::ListStore,
     name: &str,
     columns: &[gtk::ColumnViewColumn],
 ) -> gtk::ColumnView {
-    let view = gtk::ColumnView::new(Some(gtk::NoSelection::new(Some(rows.clone()))));
+    let selection = gtk::NoSelection::new(Some(rows.clone()));
+    with_selection(&selection, name, columns)
+}
+
+pub fn with_selection(
+    rows: &impl IsA<gtk::SelectionModel>,
+    name: &str,
+    columns: &[gtk::ColumnViewColumn],
+) -> gtk::ColumnView {
+    let view = gtk::ColumnView::new(Some(rows.clone()));
     view.add_css_class("ff-preview");
     super::set_accessible_name(&view, name);
     for column in columns {

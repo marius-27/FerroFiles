@@ -13,6 +13,7 @@ mod preferences;
 mod progress_panel;
 mod properties;
 mod search_view;
+mod server;
 mod session;
 mod shortcuts;
 mod table;

@@ -22,6 +22,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
   every new name. Nothing is renamed while any name collides or is invalid.
 - Compare the folders of the two panes by name, type, size and date and, on
   request, by reading the files. Nothing is changed.
+- Files on a server (SFTP): browse, download and upload.
 - Create ZIP archives, and view and extract them into a new folder.
 - Long copies and moves show progress and can be cancelled.
 - Recursive search by name below the current folder (`*` and `?` wildcards),
@@ -52,6 +53,7 @@ field, such as the path field, are left to the field.
 | Ctrl+T / Ctrl+W | New tab with the same folder / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
 | Alt+Enter | Properties of the selected item, or of the folder |
+| Ctrl+K | Files on a server |
 | Ctrl+, | Preferences |
 | Ctrl+F | Search (type, then Enter) |
 | Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |
@@ -73,6 +75,15 @@ Mouse back/forward side buttons also work in each pane.
   through a link, is a special file, or appears twice; also if its contents
   would not fit on the disk or are suspiciously large (over 1 GiB and over 200
   times the archive).
+- Servers are reached with the system's `ssh`, using your keys, agent,
+  `known_hosts` and `~/.ssh/config`. An unknown server is trusted only after you
+  confirm its fingerprint, and one whose key changed is refused. Passwords go
+  only to `ssh`; they are not saved or logged. No commands are run on the
+  server.
+- Downloads and uploads follow the same rules as copies: nothing is replaced and
+  incomplete files never get the real name. If the connection breaks during an
+  upload, a hidden `.ferrofiles-….part` may stay on the server; the message says
+  so.
 - The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
   trash, the operation fails and the files stay where they are.
 
@@ -120,7 +131,11 @@ history is not saved. Only the first window restores and saves its tabs.
 - **Accessibility** covers keyboard use, names for screen readers and text
   contrast. It has not been tried with a screen reader yet, and there is no
   light or high-contrast theme.
-- **Local files only:** no network locations (SMB, SFTP, MTP).
+- **Servers:** only SFTP, in a separate window: panes, tabs, search and archives
+  work with local files. Files on a server can be downloaded and uploaded, not
+  renamed or deleted there. Servers are not remembered, and an interrupted
+  transfer starts again from the beginning.
+- **No other network locations** (SMB, MTP), unless the system mounts them.
 - **Live updates** depend on the filesystem: some network and FUSE mounts do
   not report changes made elsewhere. Use Ctrl+R there. Search results are never
   updated by themselves.
@@ -131,6 +146,7 @@ history is not saved. Only the first window restores and saves its tabs.
 ## Requirements
 
 - Rust stable (installed with `rustup`), with `rustfmt` and `clippy`
+- `ssh` (OpenSSH 8.4 or newer), only for files on a server
 - GTK **4.20 or newer** with development headers, plus `pkg-config`
   - Arch / CachyOS: `sudo pacman -S gtk4 pkgconf base-devel`
   - Fedora: `sudo dnf install gtk4-devel pkgconf-pkg-config gcc`
@@ -172,8 +188,8 @@ flatpak run org.flatpak.Builder --user --install --force-clean \
 flatpak run io.github.marius_27.FerroFiles
 ```
 
-The package can use your files, `/mnt`, `/run/media` and `/tmp`, and has no
-network access. Inside it, system folders such as `/usr` and `/etc` are the
+The package can use your files, `/mnt`, `/run/media` and `/tmp`. It may use the
+network and your SSH agent, only for servers you connect to. Inside it, system folders such as `/usr` and `/etc` are the
 package's own; the real ones are below `/run/host`. The trash is your normal
 desktop trash. Settings are kept apart from those of a `make install`, in
 `~/.var/app/io.github.marius_27.FerroFiles`.
@@ -263,31 +279,33 @@ hidden file):
    “Compare contents” reads files of the same size; closing the window stops it.
 6. **Archives:** Alt+F5 makes a ZIP of the selection in the other pane; Alt+F9
    on it shows the contents and extracts them. Open it in another program too.
-7. **Copy / move:** with two different folders, F5 and F6 show source and
+7. **Server:** Ctrl+K, connect to a server you know. Compare the fingerprint the
+   first time, try a wrong password, then download and upload a folder.
+8. **Copy / move:** with two different folders, F5 and F6 show source and
    destination before starting. Repeating a copy reports "already exists" and
    changes nothing.
-8. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
+9. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
    percent and bytes; Cancel or Esc leaves nothing partial in the destination.
-9. **Trash:** Delete asks first, then the items appear in the desktop's trash
+10. **Trash:** Delete asks first, then the items appear in the desktop's trash
    (Dolphin/Nautilus `trash:/`) with their original location and can be
    restored. Repeat on a USB stick: it should use the stick's
    `.Trash-<uid>` folder, or report that no trash is available there.
-10. **Errors:** open a folder without permission (for example `/root`); an
+11. **Errors:** open a folder without permission (for example `/root`); an
    error appears and the pane stays usable.
-11. **Open file:** Enter on a file opens it in its default application.
-12. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
+12. **Open file:** Enter on a file opens it in its default application.
+13. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
     search runs, and Stop or Esc ends it. Activating a result shows it selected
     in its folder. While results are shown, Copy/Move/Rename/Trash are disabled.
-13. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
+14. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
     folder, history and selection. Ctrl+W, the tab's close button and a middle
     click close it; the last tab of a pane stays.
-14. **Session:** open a few tabs, resize the window, close it and start again:
+15. **Session:** open a few tabs, resize the window, close it and start again:
     everything is back. Delete one of those folders first and its tab opens the
     parent, with a message.
-15. **Live updates:** with a folder open, create, rename and delete files in it
+16. **Live updates:** with a folder open, create, rename and delete files in it
     from a terminal. The list follows within a second or two, and the
     selection, scroll position and a half-typed path stay as they were.
-16. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
+17. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
     to reach every button; the focused control has a visible outline. With Orca
     running, buttons with only an icon are read by name, and messages under the
     list are announced.
