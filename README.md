@@ -18,6 +18,10 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Folders update by themselves when another program changes them.
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
+- Rename many items at once: replace text or number them, with a preview of
+  every new name. Nothing is renamed while any name collides or is invalid.
+- Compare the folders of the two panes by name, type, size and date and, on
+  request, by reading the files. Nothing is changed.
 - Long copies and moves show progress and can be cancelled.
 - Recursive search by name below the current folder (`*` and `?` wildcards),
   with results as they are found. Activating a result opens its folder.
@@ -37,6 +41,7 @@ field, such as the path field, are left to the field.
 | Alt+Left / Alt+Right | Back / forward |
 | Ctrl+R | Refresh |
 | F2 | Rename; with several items selected, preview and rename them all |
+| Shift+F2 | Compare the folders of the two panes |
 | F5 | Copy to the other pane |
 | F6 | Move to the other pane |
 | F7 | New folder |
@@ -91,6 +96,12 @@ history is not saved. Only the first window restores and saves its tabs.
   and that the source has not changed since, before removing the source. They do not compare contents byte by byte.
 - **Trash** works only where the filesystem supports it (the home disk and
   most removable drives). Elsewhere the operation is refused.
+- **Renaming many items** cannot be undone. If some fail, for example because a
+  name was taken in the meantime, the others stay renamed and the message says
+  how many.
+- **Comparing folders** looks at their direct entries, not inside subfolders,
+  and does not follow links. The same size and date does not mean the same
+  content; only “Compare contents” tells.
 - **Properties are read-only:** permissions and ownership cannot be changed,
   and the total size of a folder is not calculated.
 - **Accessibility** covers keyboard use, names for screen readers and text
@@ -233,31 +244,35 @@ hidden file):
    toggle shows hidden files and keeps the selection.
 4. **New folder / rename:** F7 and F2. A name with `/` is refused in the
    dialog; an existing name is refused with a message and nothing changes.
-5. **Copy / move:** with two different folders, F5 and F6 show source and
+   With several items selected, F2 shows a preview; try a rule that makes two
+   equal names, then a good one.
+5. **Compare:** with two different folders, Shift+F2 lists what differs.
+   “Compare contents” reads files of the same size; closing the window stops it.
+6. **Copy / move:** with two different folders, F5 and F6 show source and
    destination before starting. Repeating a copy reports "already exists" and
    changes nothing.
-6. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
+7. **Progress and cancel:** copy a large file (1 GB or more). The panel shows
    percent and bytes; Cancel or Esc leaves nothing partial in the destination.
-7. **Trash:** Delete asks first, then the items appear in the desktop's trash
+8. **Trash:** Delete asks first, then the items appear in the desktop's trash
    (Dolphin/Nautilus `trash:/`) with their original location and can be
    restored. Repeat on a USB stick: it should use the stick's
    `.Trash-<uid>` folder, or report that no trash is available there.
-8. **Errors:** open a folder without permission (for example `/root`); an
+9. **Errors:** open a folder without permission (for example `/root`); an
    error appears and the pane stays usable.
-9. **Open file:** Enter on a file opens it in its default application.
-10. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
+10. **Open file:** Enter on a file opens it in its default application.
+11. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
     search runs, and Stop or Esc ends it. Activating a result shows it selected
     in its folder. While results are shown, Copy/Move/Rename/Trash are disabled.
-11. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
+12. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
     folder, history and selection. Ctrl+W, the tab's close button and a middle
     click close it; the last tab of a pane stays.
-12. **Session:** open a few tabs, resize the window, close it and start again:
+13. **Session:** open a few tabs, resize the window, close it and start again:
     everything is back. Delete one of those folders first and its tab opens the
     parent, with a message.
-13. **Live updates:** with a folder open, create, rename and delete files in it
+14. **Live updates:** with a folder open, create, rename and delete files in it
     from a terminal. The list follows within a second or two, and the
     selection, scroll position and a half-typed path stay as they were.
-14. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
+15. **Keyboard and screen reader:** without the mouse, use Shift+Tab from a list
     to reach every button; the focused control has a visible outline. With Orca
     running, buttons with only an icon are read by name, and messages under the
     list are announced.

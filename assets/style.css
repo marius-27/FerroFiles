@@ -373,7 +373,8 @@ window {
 
 /* Preview of a batch rename */
 
-.ff-preview {
+.ff-preview,
+.ff-preview listview {
   background-color: transparent;
 }
 

@@ -1,5 +1,6 @@
 mod actions;
 mod batch_rename;
+mod compare;
 mod entry_display;
 mod file_object;
 mod jobs;
