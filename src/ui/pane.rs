@@ -18,8 +18,8 @@ use super::file_object::FileObject;
 use super::path_bar::PathBar;
 use super::search_view::SearchView;
 
-/// One file panel: breadcrumb on top, folder contents below.
-/// Each pane keeps its own folder, selection and navigation state.
+/// One file panel, the content of a tab: breadcrumb on top, folder contents
+/// below. Each pane keeps its own folder, selection and navigation state.
 /// Cloning gives another handle to the same pane.
 #[derive(Clone)]
 pub struct FilePane {
@@ -30,6 +30,7 @@ pub struct FilePane {
 const LOADING_DELAY: Duration = Duration::from_millis(200);
 
 /// Non-owning handle to a pane, for callbacks owned by the pane's own widgets.
+#[derive(Clone)]
 pub struct WeakPane(std::rc::Weak<Inner>);
 
 impl WeakPane {
@@ -75,7 +76,6 @@ struct Inner {
 impl FilePane {
     pub fn new(dir: &Path) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.add_css_class("ff-pane");
 
         let store = gio::ListStore::new::<FileObject>();
         // Click selects one entry, Ctrl+click toggles, Shift+click selects a range.
@@ -385,14 +385,6 @@ impl FilePane {
             }
         }
         selection_summary(selected, total, bytes)
-    }
-
-    pub fn set_active(&self, active: bool) {
-        if active {
-            self.inner.root.add_css_class("active");
-        } else {
-            self.inner.root.remove_css_class("active");
-        }
     }
 
     pub fn go_back(&self) {
