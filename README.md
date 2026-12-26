@@ -2,6 +2,8 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
+![Two folders side by side, with tabs](data/screenshot.png)
+
 > Status: version 0.2.1, still young. Read the known limitations below
 > before using it on important data.
 
@@ -119,6 +121,41 @@ Check your GTK version: `pkg-config --modversion gtk4`
 cargo run              # debug build
 cargo build --release  # optimized binary in target/release/ferrofiles
 ```
+
+## Install
+
+For your user only, into `~/.local` (which must be in your `PATH`, as
+`~/.local/bin`):
+
+```sh
+make install      # also upgrades an older version
+make uninstall    # keeps your settings
+```
+
+For everybody: `make`, then `sudo make install PREFIX=/usr/local`.
+
+FerroFiles does not become the default file manager of the system.
+
+### Flatpak
+
+There is no package on Flathub yet. To build and install it for your user, with
+`org.flatpak.Builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51` and
+`org.freedesktop.Sdk.Extension.rust-stable//26.08` installed from Flathub:
+
+```sh
+flatpak run org.flatpak.Builder --user --install --force-clean \
+  flatpak-build flatpak/io.github.marius_27.FerroFiles.yml
+flatpak run io.github.marius_27.FerroFiles
+```
+
+The package can use your files, `/mnt`, `/run/media` and `/tmp`, and has no
+network access. Inside it, system folders such as `/usr` and `/etc` are the
+package's own; the real ones are below `/run/host`. The trash is your normal
+desktop trash. Settings are kept apart from those of a `make install`, in
+`~/.var/app/io.github.marius_27.FerroFiles`.
+
+All crates are pinned by checksum in `flatpak/cargo-sources.json`; run
+`flatpak/cargo-sources.py` after changing `Cargo.lock`.
 
 ## Checks
 
