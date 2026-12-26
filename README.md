@@ -12,6 +12,7 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 - Independent tabs in each pane, each with its own folder and history.
 - Preferences for new tabs (hidden files, sorting). Open tabs and the window
   size come back at the next start (this can be turned off).
+- Folders update by themselves when another program changes them.
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
 - Long copies and moves show progress and can be cancelled.
@@ -85,8 +86,9 @@ history is not saved. Only the first window restores and saves its tabs.
 - **Trash** works only where the filesystem supports it (the home disk and
   most removable drives). Elsewhere the operation is refused.
 - **Local files only:** no network locations (SMB, SFTP, MTP).
-- **No live updates:** folders do not refresh by themselves when files change
-  outside FerroFiles; use Ctrl+R.
+- **Live updates** depend on the filesystem: some network and FUSE mounts do
+  not report changes made elsewhere. Use Ctrl+R there. Search results are never
+  updated by themselves.
 - **No clipboard, drag and drop or context menu** yet; use the buttons or F5/F6.
 - **UI testing is mostly manual:** the automated tests cover the logic and a
   few window scenarios (see the manual smoke test).
@@ -170,3 +172,6 @@ hidden file):
 12. **Session:** open a few tabs, resize the window, close it and start again:
     everything is back. Delete one of those folders first and its tab opens the
     parent, with a message.
+13. **Live updates:** with a folder open, create, rename and delete files in it
+    from a terminal. The list follows within a second or two, and the
+    selection, scroll position and a half-typed path stay as they were.
