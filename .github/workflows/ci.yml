@@ -22,7 +22,7 @@ jobs:
       - name: Install GTK4 and Rust
         run: |
           pacman -Syu --noconfirm --needed gtk4 pkgconf base-devel rust git \
-            python desktop-file-utils appstream
+            python desktop-file-utils appstream openssh
           pkg-config --modversion gtk4
           rustc --version
 
