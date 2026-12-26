@@ -257,3 +257,132 @@ fn damaged_settings_do_not_stop_the_window() {
     ui.screenshot("damaged.png");
     ui.window.destroy();
 }
+
+/// Runs the main loop for `time`, for things that must not happen.
+fn pass(time: Duration) {
+    let until = Instant::now() + time;
+    wait_for("time to pass", || Instant::now() >= until);
+}
+
+/// The first widget of type `T` below `root` that is on screen and matches.
+fn find<T: IsA<gtk::Widget>>(
+    root: &impl IsA<gtk::Widget>,
+    matches: &dyn Fn(&T) -> bool,
+) -> Option<T> {
+    let mut child = root.as_ref().first_child();
+    while let Some(widget) = child {
+        if widget.is_mapped() {
+            let own = widget.downcast_ref::<T>().filter(|w| matches(w)).cloned();
+            if let Some(found) = own.or_else(|| find(&widget, matches)) {
+                return Some(found);
+            }
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn outside_changes_appear_without_disturbing_the_view() {
+    let (tmp, a, b) = folders();
+    for index in 0..200 {
+        fs::write(b.join(format!("{index:03}")), "").unwrap();
+    }
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let pane = ui.panes.active_pane();
+    ui.go(&pane, &b);
+    assert!(pane.summary().starts_with("200 "));
+
+    // Select and scroll to a row far down, with a message on screen.
+    pane.reload_selecting([b.join("150")].into());
+    let list: gtk::ColumnView = find(pane.widget(), &|_| true).unwrap();
+    let scroll = list.vadjustment().unwrap();
+    wait_for("scrolling", || scroll.value() > 500.0);
+    pass(Duration::from_millis(200));
+    pane.show_message("Keep me", true);
+    // The message takes some height from the list.
+    pass(Duration::from_millis(200));
+    let (before, focus) = (
+        scroll.value(),
+        gtk::prelude::GtkWindowExt::focus(&ui.window),
+    );
+
+    // Below the row: nothing on screen may move.
+    fs::write(b.join("199"), "changed").unwrap();
+    fs::write(b.join("new"), "").unwrap();
+    wait_for("the new file", || pane.summary().contains("of 201"));
+    pass(Duration::from_millis(200));
+    assert_eq!(pane.selected_paths(), [b.join("150")].into());
+    let moved = scroll.value() - before;
+    assert!(
+        moved.abs() < 1.0,
+        "scroll moved by {moved} from {before}, height {}",
+        scroll.upper()
+    );
+    assert_eq!(gtk::prelude::GtkWindowExt::focus(&ui.window), focus);
+    assert!(shows_text(&pane, "Keep me"));
+
+    // The selected file changes, then goes away.
+    fs::write(b.join("150"), "12345").unwrap();
+    wait_for("the new size", || pane.summary().contains("5 B"));
+    assert_eq!(pane.selected_paths(), [b.join("150")].into());
+    fs::remove_file(b.join("150")).unwrap();
+    wait_for("the removal", || pane.summary().starts_with("200 "));
+
+    // Changes in a folder that was left are ignored.
+    ui.go(&pane, &a);
+    fs::write(b.join("late"), "").unwrap();
+    pass(Duration::from_millis(600));
+    assert_eq!(pane.dir(), Some(a.clone()));
+    assert!(pane.summary().starts_with("2 "));
+    assert!(pane.can_go_back() && !pane.can_go_forward());
+
+    // The folder itself goes away and comes back.
+    let moved = tmp.path().join("moved");
+    fs::rename(&a, &moved).unwrap();
+    wait_for("the error page", || shows_text(&pane, "Folder not found"));
+    assert_eq!(pane.dir(), Some(a.clone()));
+    fs::rename(&moved, &a).unwrap();
+    pane.reload();
+    wait_for("the folder again", || pane.summary().starts_with("2 "));
+    fs::write(a.join("three.txt"), "").unwrap();
+    wait_for("updates after coming back", || {
+        pane.summary().starts_with("3 ")
+    });
+    ui.window.destroy();
+}
+
+fn shows_text(pane: &FilePane, text: &str) -> bool {
+    find(pane.widget(), &|label: &gtk::Label| label.text() == text).is_some()
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn updates_wait_for_hidden_tabs_and_spare_typed_paths() {
+    let (tmp, a, b) = folders();
+    let ui = TestWindow::open(&tmp.path().join("settings"));
+    let first = ui.panes.active_pane();
+    ui.go(&first, &a);
+    ui.run(Command::NewTab);
+    let second = ui.panes.active_pane();
+    ui.go(&second, &b);
+
+    fs::write(a.join("three.txt"), "").unwrap();
+    pass(Duration::from_millis(700));
+    assert!(first.summary().starts_with("2 "), "hidden tabs do no work");
+    ui.run(Command::PreviousTab);
+    wait_for("the tab to catch up", || first.summary().starts_with("3 "));
+
+    // A path being typed survives an update.
+    let pencil: gtk::ToggleButton = find(first.widget(), &|_| true).unwrap();
+    pencil.set_active(true);
+    let field = || find(first.widget(), &|_: &gtk::Entry| true);
+    wait_for("the path field", || field().is_some());
+    let entry = field().unwrap();
+    entry.set_text("/half/typed");
+    fs::write(a.join("four.txt"), "").unwrap();
+    wait_for("the update", || first.summary().starts_with("4 "));
+    assert_eq!(entry.text(), "/half/typed");
+    ui.window.destroy();
+}
