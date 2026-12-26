@@ -10,6 +10,8 @@ pub enum NameProblem {
     /// A "/" would turn the name into a path with several components.
     ContainsSlash,
     ContainsNul,
+    /// Linux filesystems allow at most 255 bytes.
+    TooLong,
 }
 
 impl fmt::Display for NameProblem {
@@ -19,6 +21,7 @@ impl fmt::Display for NameProblem {
             Self::DotOrDotDot => "“.” and “..” are reserved",
             Self::ContainsSlash => "the name cannot contain “/”",
             Self::ContainsNul => "the name cannot contain a NUL character",
+            Self::TooLong => "the name is too long",
         })
     }
 }
@@ -35,6 +38,8 @@ pub fn validate_name(name: &OsStr) -> Result<(), NameProblem> {
         Err(NameProblem::ContainsSlash)
     } else if bytes.contains(&0) {
         Err(NameProblem::ContainsNul)
+    } else if bytes.len() > 255 {
+        Err(NameProblem::TooLong)
     } else {
         Ok(())
     }
@@ -62,5 +67,7 @@ mod tests {
         assert_eq!(check(b"a/b"), Err(NameProblem::ContainsSlash));
         assert_eq!(check(b"/"), Err(NameProblem::ContainsSlash));
         assert_eq!(check(b"a\0b"), Err(NameProblem::ContainsNul));
+        assert_eq!(check(&[b'a'; 255]), Ok(()));
+        assert_eq!(check(&[b'a'; 256]), Err(NameProblem::TooLong));
     }
 }

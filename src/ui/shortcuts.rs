@@ -30,6 +30,8 @@ pub enum Command {
     Preferences,
     /// Details of the selected entry, or of the folder itself.
     Properties,
+    /// Compares the folders of the two panes.
+    Compare,
     /// Types a path in the path bar.
     EditPath,
 }
@@ -43,6 +45,7 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("<Alt>Right", Command::Forward),
     ("<Control>r", Command::Refresh),
     ("F2", Command::Rename),
+    ("<Shift>F2", Command::Compare),
     ("F5", Command::Copy),
     ("F6", Command::Move),
     ("F7", Command::NewFolder),
@@ -73,6 +76,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Control>f" => "Ctrl+F",
         "<Control>comma" => "Ctrl+,",
         "<Alt>Return" => "Alt+Enter",
+        "<Shift>F2" => "Shift+F2",
         "Escape" => "Esc",
         other => other,
     })

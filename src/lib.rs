@@ -1,5 +1,6 @@
 //! FerroFiles core: filesystem model and operations, independent of GTK.
 
+pub mod batch;
 pub mod config;
 pub mod format;
 pub mod fs;

@@ -371,6 +371,13 @@ window {
   color: @ff_muted;
 }
 
+/* Preview of a batch rename */
+
+.ff-preview,
+.ff-preview listview {
+  background-color: transparent;
+}
+
 /* Keyboard focus is always visible. */
 
 button:focus-visible,
