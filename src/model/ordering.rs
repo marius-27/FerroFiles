@@ -8,9 +8,12 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::FileEntry;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SortKey {
     #[default]
     Name,
@@ -20,7 +23,8 @@ pub enum SortKey {
     Type,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SortDirection {
     #[default]
     Ascending,
@@ -36,7 +40,8 @@ impl SortDirection {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SortOrder {
     pub key: SortKey,
     pub direction: SortDirection,
@@ -46,6 +51,14 @@ impl SortOrder {
     pub fn new(key: SortKey, direction: SortDirection) -> Self {
         Self { key, direction }
     }
+}
+
+/// How a tab shows its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewOptions {
+    pub show_hidden: bool,
+    pub sort: SortOrder,
 }
 
 /// Sorts `entries` in place. The sort is stable and total.

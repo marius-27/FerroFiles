@@ -19,6 +19,12 @@ pub enum Command {
     Cancel,
     /// Moves focus to the search field.
     Find,
+    /// Opens the current folder in a new tab of the active pane.
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    Preferences,
 }
 
 /// GTK accelerator strings and their commands. Enter (open) is handled by
@@ -38,6 +44,13 @@ pub const SHORTCUTS: &[(&str, Command)] = &[
     ("KP_Delete", Command::Trash),
     ("Escape", Command::Cancel),
     ("<Control>f", Command::Find),
+    ("<Control>t", Command::NewTab),
+    ("<Control>w", Command::CloseTab),
+    ("<Control>Tab", Command::NextTab),
+    ("<Control>Page_Down", Command::NextTab),
+    ("<Control><Shift>ISO_Left_Tab", Command::PreviousTab),
+    ("<Control>Page_Up", Command::PreviousTab),
+    ("<Control>comma", Command::Preferences),
 ];
 
 /// The first key for `command`, for tooltips, e.g. "F5".
@@ -49,6 +62,7 @@ pub fn key_label(command: Command) -> Option<&'static str> {
         "<Alt>Right" => "Alt+Right",
         "<Control>r" => "Ctrl+R",
         "<Control>f" => "Ctrl+F",
+        "<Control>comma" => "Ctrl+,",
         "Escape" => "Esc",
         other => other,
     })

@@ -9,6 +9,9 @@ Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
 - Two independent panes with breadcrumbs, typed paths (`~` works), back/forward
   history, sorting by name, size, date or type, and a hidden-files toggle.
+- Independent tabs in each pane, each with its own folder and history.
+- Preferences for new tabs (hidden files, sorting). Open tabs and the window
+  size come back at the next start (this can be turned off).
 - New folder, rename, copy and move between panes (files, folders, links),
   move to the trash. There is no permanent delete.
 - Long copies and moves show progress and can be cancelled.
@@ -32,6 +35,9 @@ field, such as the path field, are left to the field.
 | F6 | Move to the other pane |
 | F7 | New folder |
 | Delete | Move to the trash (with confirmation) |
+| Ctrl+T / Ctrl+W | New tab with the same folder / close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
+| Ctrl+, | Preferences |
 | Ctrl+F | Search (type, then Enter) |
 | Esc | Cancel the running operation, stop or close search results, otherwise clear the selection |
 
@@ -48,6 +54,18 @@ Mouse back/forward side buttons also work in each pane.
   itself is refused.
 - The trash uses GIO (freedesktop.org trash). Where a filesystem has no usable
   trash, the operation fails and the files stay where they are.
+
+## Settings
+
+Preferences are saved in `~/.config/ferrofiles/config.toml` (or under
+`$XDG_CONFIG_HOME`). A missing file means default settings. An invalid file is
+ignored with a message; it is kept as `config.toml.invalid` when new
+preferences are saved.
+
+Open tabs and the window size are saved in
+`~/.local/state/ferrofiles/session.toml` (or under `$XDG_STATE_HOME`). Tabs
+whose folder no longer exists open its nearest existing parent. Back/forward
+history is not saved. Only the first window restores and saves its tabs.
 
 ## Known limitations (0.1.0)
 
@@ -70,8 +88,8 @@ Mouse back/forward side buttons also work in each pane.
 - **No live updates:** folders do not refresh by themselves when files change
   outside FerroFiles; use Ctrl+R.
 - **No clipboard, drag and drop or context menu** yet; use the buttons or F5/F6.
-- **UI testing is manual:** the automated tests cover the logic, not the
-  interface (see the manual smoke test).
+- **UI testing is mostly manual:** the automated tests cover the logic and a
+  few window scenarios (see the manual smoke test).
 
 ## Requirements
 
@@ -107,9 +125,16 @@ Trash tests point `HOME` and `XDG_DATA_HOME` there, so your real trash is not
 touched. `tests/mvp_scenario.rs` runs the whole MVP workflow through the
 same jobs the UI uses.
 
+A few tests drive the real window. They need a display, so they are skipped
+unless asked for (windows open briefly):
+
+```sh
+cargo test --bin ferrofiles -- --ignored --test-threads=1
+```
+
 ## Manual smoke test
 
-The UI itself is not covered by automated tests. Before a release, run
+Most of the UI is not covered by automated tests. Before a release, run
 through this list in a real desktop session, inside a scratch folder
 (for example `~/ferrofiles-test` with a few files, a subfolder and a
 hidden file):
@@ -139,3 +164,9 @@ hidden file):
 10. **Search:** Ctrl+F, type `*.txt`, then Enter. Results appear while the
     search runs, and Stop or Esc ends it. Activating a result shows it selected
     in its folder. While results are shown, Copy/Move/Rename/Trash are disabled.
+11. **Tabs:** Ctrl+T, go somewhere else, then Ctrl+Tab. Each tab keeps its own
+    folder, history and selection. Ctrl+W, the tab's close button and a middle
+    click close it; the last tab of a pane stays.
+12. **Session:** open a few tabs, resize the window, close it and start again:
+    everything is back. Delete one of those folders first and its tab opens the
+    parent, with a message.

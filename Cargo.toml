@@ -6,10 +6,12 @@ description = "Dual-pane file manager for Linux, built with GTK4"
 
 [dependencies]
 async-channel = "2.5.0"
-gio = "0.22.11"
+gio = { version = "0.22.11", features = ["v2_72"] }
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_20"] }
 rustix = { version = "1.1.7", features = ["fs"] }
+serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
+toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"

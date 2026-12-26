@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ferrofiles::format::selection_summary;
-use ferrofiles::fs::{DirListing, FsError, list_dir};
+use ferrofiles::fs::{DirListing, FsError, list_dir, list_nearest_dir};
 use ferrofiles::model::{
     EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
-    SortKey, SortOrder, positions_of, visible_entries,
+    SortKey, SortOrder, ViewOptions, positions_of, visible_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -18,8 +18,8 @@ use super::file_object::FileObject;
 use super::path_bar::PathBar;
 use super::search_view::SearchView;
 
-/// One file panel: breadcrumb on top, folder contents below.
-/// Each pane keeps its own folder, selection and navigation state.
+/// One file panel, the content of a tab: breadcrumb on top, folder contents
+/// below. Each pane keeps its own folder, selection and navigation state.
 /// Cloning gives another handle to the same pane.
 #[derive(Clone)]
 pub struct FilePane {
@@ -30,6 +30,7 @@ pub struct FilePane {
 const LOADING_DELAY: Duration = Duration::from_millis(200);
 
 /// Non-owning handle to a pane, for callbacks owned by the pane's own widgets.
+#[derive(Clone)]
 pub struct WeakPane(std::rc::Weak<Inner>);
 
 impl WeakPane {
@@ -45,6 +46,8 @@ struct Inner {
     /// Selection belongs to the pane: each pane has its own.
     selection: gtk::MultiSelection,
     column_view: gtk::ColumnView,
+    /// The folder this pane was created for, until one has been opened.
+    initial_dir: PathBuf,
     state: RefCell<PaneState>,
     /// Full listing of the current folder, hidden entries included.
     entries: RefCell<Vec<FileEntry>>,
@@ -73,14 +76,13 @@ struct Inner {
 }
 
 impl FilePane {
-    pub fn new(dir: &Path) -> Self {
+    pub fn new(dir: &Path, view: ViewOptions) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.add_css_class("ff-pane");
 
         let store = gio::ListStore::new::<FileObject>();
         // Click selects one entry, Ctrl+click toggles, Shift+click selects a range.
         let selection = gtk::MultiSelection::new(Some(store.clone()));
-        let column_view = file_columns(&selection);
+        let column_view = file_columns(&selection, view.sort);
 
         let list = gtk::ScrolledWindow::builder()
             .vexpand(true)
@@ -131,10 +133,11 @@ impl FilePane {
                 store,
                 selection,
                 column_view: column_view.clone(),
+                initial_dir: dir.to_path_buf(),
                 state: RefCell::new(PaneState::new()),
                 entries: RefCell::default(),
-                sort: Cell::new(SortOrder::default()),
-                show_hidden: Cell::new(false),
+                sort: Cell::new(view.sort),
+                show_hidden: Cell::new(view.show_hidden),
                 empty_title,
                 pending_select: RefCell::default(),
                 pending_message: RefCell::default(),
@@ -154,6 +157,7 @@ impl FilePane {
         let hidden_toggle = gtk::ToggleButton::builder()
             .icon_name("view-reveal-symbolic")
             .tooltip_text("Show hidden files")
+            .active(view.show_hidden)
             .build();
         hidden_toggle.add_css_class("flat");
         hidden_toggle.add_css_class("ff-path-edit");
@@ -225,7 +229,11 @@ impl FilePane {
             }
         });
 
-        pane.navigate(dir.to_path_buf());
+        // The folder may be gone since the last session: show the nearest
+        // one that exists rather than an empty tab.
+        pane.load(dir.to_path_buf(), NavKind::Visit, |dir| {
+            list_nearest_dir(dir)
+        });
         pane
     }
 
@@ -297,6 +305,19 @@ impl FilePane {
     /// The folder shown, once one has been opened successfully.
     pub fn dir(&self) -> Option<PathBuf> {
         self.inner.state.borrow().current().map(Path::to_path_buf)
+    }
+
+    /// The folder to reopen in the next session: the one shown, or the one
+    /// asked for if it has not been opened (still loading, or no access).
+    pub fn session_dir(&self) -> PathBuf {
+        self.dir().unwrap_or_else(|| self.inner.initial_dir.clone())
+    }
+
+    pub fn view(&self) -> ViewOptions {
+        ViewOptions {
+            show_hidden: self.inner.show_hidden.get(),
+            sort: self.inner.sort.get(),
+        }
     }
 
     pub fn parent(&self) -> Option<PathBuf> {
@@ -387,14 +408,6 @@ impl FilePane {
         selection_summary(selected, total, bytes)
     }
 
-    pub fn set_active(&self, active: bool) {
-        if active {
-            self.inner.root.add_css_class("active");
-        } else {
-            self.inner.root.remove_css_class("active");
-        }
-    }
-
     pub fn go_back(&self) {
         let target = self
             .inner
@@ -444,6 +457,16 @@ impl FilePane {
 
     /// Starts loading `dir` on a worker thread; the UI stays responsive.
     fn open(&self, dir: PathBuf, kind: NavKind) {
+        self.load(dir, kind, |dir| (dir.to_path_buf(), list_dir(dir)));
+    }
+
+    /// `read` returns the folder it listed, which may differ from `dir`.
+    fn load(
+        &self,
+        dir: PathBuf,
+        kind: NavKind,
+        read: fn(&Path) -> (PathBuf, Result<DirListing, FsError>),
+    ) {
         let id = self.inner.requests.borrow_mut().begin();
 
         // Show the spinner only if loading takes a noticeable time, so fast
@@ -459,19 +482,25 @@ impl FilePane {
         glib::spawn_future_local(async move {
             let worker_dir = dir.clone();
             // The worker gets only plain Rust data, never GTK objects.
-            let result = gio::spawn_blocking(move || list_dir(&worker_dir))
+            let (opened, result) = gio::spawn_blocking(move || read(&worker_dir))
                 .await
                 .unwrap_or_else(|_| {
-                    Err(FsError::Io {
+                    let error = FsError::Io {
                         path: dir.clone(),
                         source: std::io::Error::other("directory reader stopped unexpectedly"),
-                    })
+                    };
+                    (dir.clone(), Err(error))
                 });
 
             let Some(pane) = weak.upgrade() else { return };
             // A newer navigation started meanwhile: drop this stale result.
             if pane.inner.requests.borrow_mut().finish(id) {
-                pane.apply(dir, kind, result);
+                let moved = opened != dir && result.is_ok();
+                pane.apply(opened, kind, result);
+                if moved {
+                    let text = format!("“{}” no longer exists", dir.display());
+                    pane.show_message(&text, true);
+                }
             }
         });
     }
@@ -707,7 +736,7 @@ fn status_page(icon: &str, title: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
     (page, title, detail)
 }
 
-fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
+fn file_columns(selection: &impl IsA<gtk::SelectionModel>, sort: SortOrder) -> gtk::ColumnView {
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("ff-file-list");
     view.set_vexpand(true);
@@ -740,7 +769,16 @@ fn file_columns(selection: &impl IsA<gtk::SelectionModel>) -> gtk::ColumnView {
         view.append_column(&column);
     }
 
-    view.sort_by_column(Some(&name), gtk::SortType::Ascending);
+    let sorted = view
+        .columns()
+        .iter::<gtk::ColumnViewColumn>()
+        .flatten()
+        .find(|column| column.id().and_then(|id| sort_key_from_id(&id)) == Some(sort.key));
+    let direction = match sort.direction {
+        SortDirection::Ascending => gtk::SortType::Ascending,
+        SortDirection::Descending => gtk::SortType::Descending,
+    };
+    view.sort_by_column(sorted.as_ref(), direction);
     view
 }
 

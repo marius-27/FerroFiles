@@ -46,6 +46,22 @@ pub fn list_dir(dir: &Path) -> Result<DirListing, FsError> {
     Ok(listing)
 }
 
+/// Lists `dir` or, if it no longer exists, its nearest ancestor that does.
+/// Returns the folder that was tried last along with its result. Other
+/// errors, such as missing permission, are reported for `dir` itself.
+pub fn list_nearest_dir(dir: &Path) -> (PathBuf, Result<DirListing, FsError>) {
+    let mut dir = dir;
+    loop {
+        let result = list_dir(dir);
+        match (&result, dir.parent()) {
+            (Err(FsError::NotFound { .. } | FsError::NotADirectory { .. }), Some(parent)) => {
+                dir = parent;
+            }
+            _ => return (dir.to_path_buf(), result),
+        }
+    }
+}
+
 /// Creates the folder `name` inside `parent` and returns its path.
 ///
 /// `name` must be a single valid component. `mkdir` is exclusive: if

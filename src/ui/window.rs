@@ -1,21 +1,26 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use ferrofiles::config::{self, Preferences, Session};
 use ferrofiles::format::format_size;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
 use super::actions;
 use super::pane::FilePane;
+use super::pane_tabs::PaneTabs;
+use super::preferences;
 use super::progress_panel::ProgressPanel;
+use super::session;
 use super::shortcuts::{self, Command};
 use ferrofiles::operations::JobHandle;
 use std::cell::RefCell;
 
-/// The two panes and which one is active. The active pane is the source
-/// of operations; the other one is the destination.
+/// The two sides and which one is active. The visible tab of the active side
+/// is the source of operations; the visible tab of the other, the destination.
 pub(super) struct Panes {
-    pub(super) panes: [FilePane; 2],
+    pub(super) sides: [PaneTabs; 2],
     pub(super) active: Cell<usize>,
     nav: NavButtons,
     actions: ActionBar,
@@ -25,19 +30,61 @@ pub(super) struct Panes {
     busy: Cell<bool>,
     /// The running job, so it can be cancelled.
     pub(super) job: RefCell<Option<JobHandle>>,
+    dirs: SettingsDirs,
+    pub(super) preferences: Cell<Preferences>,
+}
+
+/// Where settings are kept.
+#[derive(Clone)]
+pub(super) struct SettingsDirs {
+    pub(super) config: PathBuf,
+    pub(super) state: PathBuf,
+}
+
+impl SettingsDirs {
+    /// The user's XDG folders, e.g. `~/.config/ferrofiles` and
+    /// `~/.local/state/ferrofiles`.
+    fn user() -> Self {
+        Self {
+            config: glib::user_config_dir().join("ferrofiles"),
+            state: glib::user_state_dir().join("ferrofiles"),
+        }
+    }
 }
 
 impl Panes {
     fn activate(&self, index: usize) {
         self.active.set(index);
-        for (i, pane) in self.panes.iter().enumerate() {
-            pane.set_active(i == index);
+        for (i, side) in self.sides.iter().enumerate() {
+            side.set_active(i == index);
         }
         self.update_controls();
     }
 
-    pub(super) fn active_pane(&self) -> &FilePane {
-        &self.panes[self.active.get()]
+    pub(super) fn active_side(&self) -> &PaneTabs {
+        &self.sides[self.active.get()]
+    }
+
+    pub(super) fn active_pane(&self) -> FilePane {
+        self.active_side().current()
+    }
+
+    /// The panes of every tab on both sides.
+    pub(super) fn all_panes(&self) -> Vec<FilePane> {
+        self.sides.iter().flat_map(PaneTabs::panes).collect()
+    }
+
+    /// Applies the preferences to tabs opened from now on and saves them.
+    pub(super) fn set_preferences(&self, new: Preferences) {
+        self.preferences.set(new);
+        for side in &self.sides {
+            side.set_new_tab_view(new.new_tabs);
+        }
+        let path = self.dirs.config.join(Preferences::FILE_NAME);
+        if let Err(error) = config::save(&path, &new) {
+            self.active_pane()
+                .show_message(&format!("Could not save the preferences: {error}"), true);
+        }
     }
 
     pub(super) fn set_busy(&self, busy: bool) {
@@ -57,7 +104,7 @@ impl Panes {
 
         let idle = !self.busy.get();
         // Copy/Move need a selection and a different folder in the other pane.
-        let other_dir = self.panes[1 - self.active.get()].dir();
+        let other_dir = self.sides[1 - self.active.get()].current().dir();
         let can_transfer =
             idle && pane.selected_count() > 0 && other_dir.is_some() && other_dir != dir;
         self.actions.copy.set_sensitive(can_transfer);
@@ -231,21 +278,60 @@ fn free_space_label(dir: &std::path::Path) -> String {
 
 /// Builds and presents the main window.
 pub fn build(app: &gtk::Application) {
+    let (window, _) = create(app, SettingsDirs::user());
+    window.present();
+}
+
+pub(super) fn create(
+    app: &gtk::Application,
+    dirs: SettingsDirs,
+) -> (gtk::ApplicationWindow, Rc<Panes>) {
+    let preferences = config::load::<Preferences>(&dirs.config.join(Preferences::FILE_NAME));
+    let session_path = dirs.state.join(Session::FILE_NAME);
+    // Only the first window restores and saves the session, so that a second
+    // one does not replace it.
+    let owns_session = app.windows().is_empty();
+    let saved = if owns_session && preferences.value.restore_session {
+        config::load::<Session>(&session_path)
+    } else {
+        config::Loaded {
+            value: Session::default(),
+            problem: None,
+        }
+    };
+    let session = saved.value.cleaned();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("FerroFiles")
-        .default_width(1280)
-        .default_height(800)
+        .default_width(session.window.width)
+        .default_height(session.window.height)
+        .maximized(session.window.maximized)
         .build();
 
     let nav = NavButtons::new();
-    let (header, search) = header_bar(&nav);
+    let (header, search, preferences_button) = header_bar(&nav);
     window.set_titlebar(Some(&header));
-    let (view, panes) = dual_pane_view(nav);
+    let (view, panes) = dual_pane_view(nav, dirs, preferences.value, session);
     window.set_child(Some(&view));
     connect_search(&search, &panes);
+    let weak = Rc::downgrade(&panes);
+    preferences_button.connect_clicked(move |_| {
+        if let Some(panes) = weak.upgrade() {
+            run_command(&panes, Command::Preferences);
+        }
+    });
+    if let Some(problem) = preferences.problem {
+        let message = format!("Using default preferences: {problem}");
+        panes.active_pane().show_message(&message, true);
+    } else if let Some(problem) = saved.problem {
+        let message = format!("Could not reopen the last tabs: {problem}");
+        panes.active_pane().show_message(&message, true);
+    }
+    if owns_session {
+        session::track(&window, &panes, session_path);
+    }
     install_shortcuts(&window, &panes, &search);
-    window.present();
+    (window, panes)
 }
 
 /// True while keyboard focus is in a text field: keys then belong to it.
@@ -289,12 +375,38 @@ fn install_shortcuts(
     window.add_controller(controller);
 }
 
-fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
+pub(super) fn run_command(panes: &Rc<Panes>, command: Command) -> glib::Propagation {
     let button = match command {
         Command::SwitchPane => {
             let other = 1 - panes.active.get();
             panes.activate(other);
-            panes.panes[other].focus_list();
+            panes.sides[other].current().focus_list();
+            return glib::Propagation::Stop;
+        }
+        Command::NewTab => {
+            panes.active_side().duplicate_tab();
+            return glib::Propagation::Stop;
+        }
+        Command::CloseTab => {
+            panes.active_side().close_current();
+            return glib::Propagation::Stop;
+        }
+        Command::NextTab => {
+            panes.active_side().cycle(1);
+            return glib::Propagation::Stop;
+        }
+        Command::PreviousTab => {
+            panes.active_side().cycle(-1);
+            return glib::Propagation::Stop;
+        }
+        Command::Preferences => {
+            let parent = panes.active_side().widget().root().and_downcast();
+            let weak = Rc::downgrade(panes);
+            preferences::show(parent.as_ref(), panes.preferences.get(), move |new| {
+                if let Some(panes) = weak.upgrade() {
+                    panes.set_preferences(new);
+                }
+            });
             return glib::Propagation::Stop;
         }
         Command::Cancel => {
@@ -308,7 +420,7 @@ fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
                     pane.close_search();
                 }
             } else {
-                panes.active_pane().selection().unselect_all();
+                pane.selection().unselect_all();
             }
             return glib::Propagation::Stop;
         }
@@ -333,14 +445,23 @@ fn run_command(panes: &Panes, command: Command) -> glib::Propagation {
     }
 }
 
-fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
+fn dual_pane_view(
+    nav: NavButtons,
+    dirs: SettingsDirs,
+    preferences: Preferences,
+    mut session: Session,
+) -> (gtk::Box, Rc<Panes>) {
     let home = glib::home_dir();
     let right_dir = glib::user_special_dir(glib::UserDirectory::Downloads)
         .filter(|dir| dir.is_dir())
         .unwrap_or_else(|| home.clone());
 
+    session.sides.resize_with(2, Default::default);
+    let side = |index: usize, default_dir| {
+        PaneTabs::new(&session.sides[index], default_dir, preferences.new_tabs)
+    };
     let panes = Rc::new(Panes {
-        panes: [FilePane::new(&home), FilePane::new(&right_dir)],
+        sides: [side(0, &home), side(1, &right_dir)],
         active: Cell::new(0),
         nav,
         actions: ActionBar::new(),
@@ -348,6 +469,8 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
         status: StatusBar::new(),
         busy: Cell::new(false),
         job: RefCell::default(),
+        dirs,
+        preferences: Cell::new(preferences),
     });
 
     // Cancel asks the worker to stop at its next check; it still reports
@@ -403,13 +526,13 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
         let weak = Rc::downgrade(&panes);
         button.connect_clicked(move |_| {
             if let Some(panes) = weak.upgrade() {
-                action(panes.active_pane());
+                action(&panes.active_pane());
             }
         });
     }
 
-    for (index, pane) in panes.panes.iter().enumerate() {
-        // Clicking anywhere in a pane, or moving keyboard focus into it, activates it.
+    for (index, side) in panes.sides.iter().enumerate() {
+        // Clicking anywhere in a side, or moving keyboard focus into it, activates it.
         let click = gtk::GestureClick::new();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&panes);
@@ -418,20 +541,21 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
                 panes.activate(index);
             }
         });
-        pane.widget().add_controller(click);
+        side.widget().add_controller(click);
 
-        // Mouse side buttons: back (8) and forward (9) in this pane.
-        let side = gtk::GestureClick::builder().button(0).build();
-        let weak = pane.downgrade();
-        side.connect_pressed(move |gesture, _, _, _| {
-            let Some(pane) = weak.upgrade() else { return };
+        // Mouse side buttons: back (8) and forward (9) in the visible tab.
+        let side_buttons = gtk::GestureClick::builder().button(0).build();
+        let weak = Rc::downgrade(&panes);
+        side_buttons.connect_pressed(move |gesture, _, _, _| {
+            let Some(panes) = weak.upgrade() else { return };
+            let pane = panes.sides[index].current();
             match gesture.current_button() {
                 8 => pane.go_back(),
                 9 => pane.go_forward(),
                 _ => {}
             }
         });
-        pane.widget().add_controller(side);
+        side.widget().add_controller(side_buttons);
 
         let focus = gtk::EventControllerFocus::new();
         let weak = Rc::downgrade(&panes);
@@ -440,31 +564,24 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
                 panes.activate(index);
             }
         });
-        pane.widget().add_controller(focus);
+        side.widget().add_controller(focus);
 
-        // Keep the status bar in sync with the active pane's selection and contents.
+        // Both sides matter: Copy/Move depend on both folders.
         let weak = Rc::downgrade(&panes);
-        pane.selection()
-            .connect_selection_changed(move |_, _, _| refresh_if_active(&weak, index));
-        let weak = Rc::downgrade(&panes);
-        pane.selection()
-            .connect_items_changed(move |_, _, _, _| refresh_if_active(&weak, index));
-        // Navigation in either pane matters: Copy/Move depend on both folders.
-        let weak = Rc::downgrade(&panes);
-        pane.connect_changed(move || {
+        side.connect_changed(move || {
             if let Some(panes) = weak.upgrade() {
                 panes.update_controls();
             }
         });
     }
-    panes.activate(0);
-    let first = panes.panes[0].clone();
-    glib::idle_add_local_once(move || first.focus_list());
+    panes.activate(session.active_side);
+    let active = panes.active_side().clone();
+    glib::idle_add_local_once(move || active.current().focus_list());
 
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .start_child(panes.panes[0].widget())
-        .end_child(panes.panes[1].widget())
+        .start_child(panes.sides[0].widget())
+        .end_child(panes.sides[1].widget())
         .resize_start_child(true)
         .resize_end_child(true)
         .shrink_start_child(false)
@@ -498,14 +615,6 @@ fn dual_pane_view(nav: NavButtons) -> (gtk::Box, Rc<Panes>) {
     (view, panes)
 }
 
-fn refresh_if_active(panes: &std::rc::Weak<Panes>, index: usize) {
-    if let Some(panes) = panes.upgrade()
-        && panes.active.get() == index
-    {
-        panes.update_controls();
-    }
-}
-
 /// Enter in the search field searches below the active pane's folder;
 /// Esc there clears it and closes the results.
 fn connect_search(search: &gtk::SearchEntry, panes: &Rc<Panes>) {
@@ -526,7 +635,7 @@ fn connect_search(search: &gtk::SearchEntry, panes: &Rc<Panes>) {
     });
 }
 
-fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry) {
+fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry, gtk::Button) {
     let header = gtk::HeaderBar::new();
     header.add_css_class("ff-header");
 
@@ -555,5 +664,10 @@ fn header_bar(nav: &NavButtons) -> (gtk::HeaderBar, gtk::SearchEntry) {
     search.add_css_class("ff-search");
     header.set_title_widget(Some(&search));
 
-    (header, search)
+    let preferences = gtk::Button::from_icon_name("preferences-system-symbolic");
+    preferences.set_tooltip_text(Some(&with_key("Preferences", Some(Command::Preferences))));
+    preferences.add_css_class("flat");
+    header.pack_end(&preferences);
+
+    (header, search, preferences)
 }

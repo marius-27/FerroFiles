@@ -109,8 +109,8 @@ impl Transfer {
 /// folder, after a confirmation naming source, destination and items.
 pub fn copy_or_move(panes: &Rc<Panes>, kind: Transfer) {
     let origin = panes.active.get();
-    let source_pane = &panes.panes[origin];
-    let target_pane = &panes.panes[1 - origin];
+    let source_pane = panes.sides[origin].current();
+    let target_pane = panes.sides[1 - origin].current();
     let (Some(source_dir), Some(destination)) = (source_pane.dir(), target_pane.dir()) else {
         return;
     };
@@ -146,10 +146,10 @@ pub fn copy_or_move(panes: &Rc<Panes>, kind: Transfer) {
             Some(kind.verb()),
             move |panes, origin, report| {
                 // Both folders may have changed (a failed move can leave
-                // partial results); reload both, selecting what arrived.
+                // partial results); reload every tab showing them, selecting what arrived.
                 let arrived: HashSet<PathBuf> =
                     report.done_paths().map(Path::to_path_buf).collect();
-                for pane in &panes.panes {
+                for pane in panes.all_panes() {
                     if pane.dir().as_deref() == Some(destination.as_path()) {
                         pane.reload_selecting(arrived.clone());
                     } else if pane.dir().as_deref() == Some(source_dir.as_path()) {
@@ -157,7 +157,7 @@ pub fn copy_or_move(panes: &Rc<Panes>, kind: Transfer) {
                     }
                 }
                 if let Some(message) = job_problem_summary(kind.done_verb(), &report) {
-                    panes.panes[origin].show_message(&message, true);
+                    panes.sides[origin].current().show_message(&message, true);
                 }
             },
         );
@@ -186,7 +186,7 @@ pub fn trash(panes: &Rc<Panes>) {
     confirm(panes, &message, &detail, "Move to Trash", move |panes| {
         let job = Job::Trash { paths };
         run_job(panes, job, None, move |panes, origin, report| {
-            for pane in &panes.panes {
+            for pane in panes.all_panes() {
                 if pane.dir().as_deref() == Some(folder.as_path()) {
                     pane.reload();
                 }
@@ -195,7 +195,9 @@ pub fn trash(panes: &Rc<Panes>) {
                 let done = report.done_paths().count();
                 format!("Moved {done} {} to the trash.", items(done))
             });
-            panes.panes[origin].show_message(&message, !report.is_success());
+            panes.sides[origin]
+                .current()
+                .show_message(&message, !report.is_success());
         });
     });
 }
@@ -248,29 +250,33 @@ fn confirm(
     );
 }
 
-/// After creating or renaming one entry: reload every pane showing
-/// `folder` and select the result in the pane that started it.
+/// After creating or renaming one entry: reload every tab showing
+/// `folder` and select the result on the side that started it.
 fn finish_single(panes: &Panes, origin: usize, folder: &Path, report: &JobReport, failure: &str) {
     if let Some(error) = report.errors().next() {
-        panes.panes[origin].show_message(&format!("{failure}: {error}"), true);
+        panes.sides[origin]
+            .current()
+            .show_message(&format!("{failure}: {error}"), true);
         return;
     }
     let result: HashSet<PathBuf> = report.done_paths().map(Path::to_path_buf).collect();
-    for (index, pane) in panes.panes.iter().enumerate() {
-        if pane.dir().as_deref() != Some(folder) {
-            continue;
-        }
-        if index == origin {
-            pane.reload_selecting(result.clone());
-        } else {
-            pane.reload();
+    for (index, side) in panes.sides.iter().enumerate() {
+        for pane in side.panes() {
+            if pane.dir().as_deref() != Some(folder) {
+                continue;
+            }
+            if index == origin {
+                pane.reload_selecting(result.clone());
+            } else {
+                pane.reload();
+            }
         }
     }
 }
 
 /// Runs `job` in the background with actions disabled. With a `verb`
 /// ("Copy"), the progress panel shows progress and offers Cancel. `after`
-/// gets the panes, the index of the pane that started the job, and the
+/// gets the panes, the index of the side that started the job, and the
 /// report.
 fn run_job(
     panes: &Rc<Panes>,
@@ -307,7 +313,8 @@ fn run_job(
         Err(error) => {
             panes.progress.finish();
             panes.set_busy(false);
-            panes.panes[origin]
+            panes.sides[origin]
+                .current()
                 .show_message(&format!("Could not start the operation: {error}"), true);
         }
     }

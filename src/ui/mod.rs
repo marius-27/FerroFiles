@@ -4,10 +4,15 @@ mod file_object;
 mod jobs;
 mod name_dialog;
 mod pane;
+mod pane_tabs;
 mod path_bar;
+mod preferences;
 mod progress_panel;
 mod search_view;
+mod session;
 mod shortcuts;
+#[cfg(test)]
+mod tests;
 pub mod window;
 
 use gtk::gdk;
