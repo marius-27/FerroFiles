@@ -12,6 +12,9 @@ pub enum NavKind {
     Forward,
     /// Re-reading the current folder: history stays as it is.
     Reload,
+    /// Re-reading it because something changed there, not on request: it
+    /// must not disturb what the user is doing.
+    AutoRefresh,
 }
 
 /// Navigation state of one pane, independent of GTK: the current folder
@@ -86,7 +89,7 @@ impl PaneState {
         let stack = match kind {
             NavKind::Back => &mut self.back,
             NavKind::Forward => &mut self.forward,
-            NavKind::Visit | NavKind::Reload => return,
+            NavKind::Visit | NavKind::Reload | NavKind::AutoRefresh => return,
         };
         if stack.last().map(PathBuf::as_path) == Some(dir) {
             stack.pop();

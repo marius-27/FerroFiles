@@ -2,13 +2,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use ferrofiles::format::selection_summary;
-use ferrofiles::fs::{DirListing, FsError, list_dir, list_nearest_dir};
+use ferrofiles::fs::{DirListing, DirWatch, FsError, dir_modified, list_dir, list_nearest_dir};
 use ferrofiles::model::{
-    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RequestId, RequestTracker, SortDirection,
-    SortKey, SortOrder, ViewOptions, positions_of, visible_entries,
+    EntryKind, FileEntry, LinkTarget, NavKind, PaneState, RefreshTimer, RequestId, RequestTracker,
+    SortDirection, SortKey, SortOrder, ViewOptions, list_changes, positions_of, visible_entries,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -62,6 +62,13 @@ struct Inner {
     pending_message: RefCell<Option<(String, bool)>>,
     /// Directory loads run in the background; only the newest one is applied.
     requests: RefCell<RequestTracker>,
+    /// Watches the current folder. `None` where that is not possible: the
+    /// folder is then refreshed only on request.
+    watch: RefCell<Option<DirWatch>>,
+    /// Changes seen since the folder was last read.
+    changes: RefCell<RefreshTimer>,
+    /// A timeout that will look at `changes` is running.
+    refresh_scheduled: Cell<bool>,
     /// Page to return to if a load that showed the spinner fails.
     page_before_loading: RefCell<Option<glib::GString>>,
     /// Pages: "list", "empty", "error", "loading", "search".
@@ -142,6 +149,9 @@ impl FilePane {
                 pending_select: RefCell::default(),
                 pending_message: RefCell::default(),
                 requests: RefCell::new(RequestTracker::new()),
+                watch: RefCell::default(),
+                changes: RefCell::default(),
+                refresh_scheduled: Cell::new(false),
                 page_before_loading: RefCell::default(),
                 stack,
                 search,
@@ -226,6 +236,14 @@ impl FilePane {
         pane.inner.search.connect_update(move || {
             if let Some(pane) = weak.upgrade() {
                 pane.notify_changed();
+            }
+        });
+
+        // A tab in the background catches up when it is shown.
+        let weak = pane.downgrade();
+        pane.inner.root.connect_map(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.schedule_refresh();
             }
         });
 
@@ -468,15 +486,21 @@ impl FilePane {
         read: fn(&Path) -> (PathBuf, Result<DirListing, FsError>),
     ) {
         let id = self.inner.requests.borrow_mut().begin();
+        // What changed so far will be in the new listing.
+        if self.dir().as_ref() == Some(&dir) {
+            self.inner.changes.borrow_mut().clear();
+        }
 
         // Show the spinner only if loading takes a noticeable time, so fast
-        // folders don't flicker.
-        let weak = self.downgrade();
-        glib::timeout_add_local_once(LOADING_DELAY, move || {
-            if let Some(pane) = weak.upgrade() {
-                pane.show_loading(id);
-            }
-        });
+        // folders don't flicker. A refresh nobody asked for never shows it.
+        if kind != NavKind::AutoRefresh {
+            let weak = self.downgrade();
+            glib::timeout_add_local_once(LOADING_DELAY, move || {
+                if let Some(pane) = weak.upgrade() {
+                    pane.show_loading(id);
+                }
+            });
+        }
 
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
@@ -512,18 +536,24 @@ impl FilePane {
             Ok(listing) => {
                 // Going somewhere closes search results; a reload (e.g.
                 // after a copy into this folder) keeps them on screen.
-                if kind != NavKind::Reload && self.searching() {
+                if !matches!(kind, NavKind::Reload | NavKind::AutoRefresh) && self.searching() {
                     self.inner.search.clear();
                     self.inner.stack.set_visible_child_name("list");
                 }
                 self.inner.state.borrow_mut().complete(dir.clone(), kind);
-                self.inner.path_bar.set_path(&dir);
+                // Leave the path bar alone: a path may be being typed there.
+                if kind != NavKind::AutoRefresh {
+                    self.inner.path_bar.set_path(&dir);
+                }
                 // A folder loaded: leave the error page if it was showing
                 // (rebuild keeps that page only while nothing loaded).
                 if self.inner.stack.visible_child_name().as_deref() == Some("error") {
                     self.inner.stack.set_visible_child_name("list");
+                    // The folder may be a new one with the same name.
+                    self.inner.watch.borrow_mut().take();
                 }
-                self.show_listing(listing);
+                self.watch_folder(&dir, kind, listing.modified);
+                self.show_listing(listing, kind);
             }
             Err(err) => {
                 self.inner.state.borrow_mut().fail(&dir, kind);
@@ -534,14 +564,88 @@ impl FilePane {
                         self.inner.stack.set_visible_child_name(&page);
                     }
                     self.show_message(&format!("Cannot open folder: {err}"), true);
+                    // This attempt may have replaced a refresh in progress.
+                    self.folder_changed();
                 } else {
-                    self.inner.path_bar.set_path(&dir);
+                    if kind != NavKind::AutoRefresh {
+                        self.inner.path_bar.set_path(&dir);
+                    }
+                    self.inner.entries.borrow_mut().clear();
                     self.inner.store.remove_all();
                     self.show_error(&err);
                 }
             }
         }
         self.notify_changed();
+        // Something may have changed while this load was running.
+        self.schedule_refresh();
+    }
+
+    /// Watches `dir`, which was just read, unless it is watched already.
+    fn watch_folder(&self, dir: &Path, kind: NavKind, modified: Option<SystemTime>) {
+        let same_folder = matches!(kind, NavKind::Reload | NavKind::AutoRefresh);
+        if same_folder && self.inner.watch.borrow().is_some() {
+            return;
+        }
+        // Dropping the old watch also drops its queued events.
+        self.inner.watch.borrow_mut().take();
+        if !same_folder {
+            self.inner.changes.borrow_mut().clear();
+        }
+        let weak = self.downgrade();
+        let watch = DirWatch::start(dir, move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.folder_changed();
+            }
+        });
+        let Ok(watch) = watch else { return };
+        *self.inner.watch.borrow_mut() = Some(watch);
+
+        // Catch what changed between reading the folder and watching it.
+        let weak = self.downgrade();
+        let dir = dir.to_path_buf();
+        glib::spawn_future_local(async move {
+            let checked = dir.clone();
+            let now = gio::spawn_blocking(move || dir_modified(&checked)).await;
+            if let (Ok(now), Some(pane)) = (now, weak.upgrade())
+                && now != modified
+                && pane.dir().as_ref() == Some(&dir)
+            {
+                pane.folder_changed();
+            }
+        });
+    }
+
+    fn folder_changed(&self) {
+        self.inner.changes.borrow_mut().changed(Instant::now());
+        self.schedule_refresh();
+    }
+
+    /// Refreshes once the pending changes, if any, have settled.
+    fn schedule_refresh(&self) {
+        let Some(wait) = self.inner.changes.borrow().due_in(Instant::now()) else {
+            return;
+        };
+        if !wait.is_zero() {
+            if !self.inner.refresh_scheduled.replace(true) {
+                let weak = self.downgrade();
+                glib::timeout_add_local_once(wait, move || {
+                    if let Some(pane) = weak.upgrade() {
+                        pane.inner.refresh_scheduled.set(false);
+                        pane.schedule_refresh();
+                    }
+                });
+            }
+            return;
+        }
+        // Never replace a load the user asked for, and do no work for a tab
+        // nobody sees. The end of the load, or showing the tab, comes back here.
+        if self.inner.requests.borrow().any_pending() || !self.inner.root.is_mapped() {
+            return;
+        }
+        if let Some(dir) = self.dir() {
+            self.open(dir, NavKind::AutoRefresh);
+        }
     }
 
     fn show_loading(&self, id: RequestId) {
@@ -593,9 +697,18 @@ impl FilePane {
         });
     }
 
-    fn show_listing(&self, listing: DirListing) {
-        self.hide_message();
-        if !listing.errors.is_empty() {
+    fn show_listing(&self, listing: DirListing, kind: NavKind) {
+        // An automatic refresh keeps a message the user may not have read
+        // yet, such as the result of an operation. Only read errors, which
+        // are the ones with a tooltip, are out of date by now.
+        let message = &self.inner.message;
+        let keep = kind == NavKind::AutoRefresh
+            && message.is_visible()
+            && message.tooltip_text().is_none();
+        if !keep || self.inner.pending_message.borrow().is_some() {
+            self.hide_message();
+        }
+        if !listing.errors.is_empty() && !keep {
             let count = listing.errors.len();
             let noun = if count == 1 { "item" } else { "items" };
             self.show_message(&format!("{count} {noun} could not be read"), false);
@@ -627,23 +740,35 @@ impl FilePane {
         let positions = positions_of(&selected, &visible);
         let scroll_target = positions.first().copied().filter(|_| scroll);
 
-        let objects: Vec<FileObject> = visible.into_iter().map(FileObject::new).collect();
+        // Replace only the rows that differ, so that the view keeps its
+        // scroll position and keyboard cursor.
         let store = &self.inner.store;
-        store.splice(0, store.n_items(), &objects);
+        let shown: Vec<FileObject> = store.iter::<FileObject>().flatten().collect();
+        let old: Vec<&FileEntry> = shown.iter().map(FileObject::entry).collect();
+        for change in list_changes(&old, &visible) {
+            let added: Vec<FileObject> = visible[change.added]
+                .iter()
+                .cloned()
+                .map(FileObject::new)
+                .collect();
+            store.splice(change.position as u32, change.removed as u32, &added);
+        }
 
         let wanted = gtk::Bitset::new_empty();
         for position in positions {
             wanted.add(position);
         }
-        let everything = gtk::Bitset::new_range(0, store.n_items());
-        self.inner.selection.set_selection(&wanted, &everything);
+        if !self.inner.selection.selection().equals(&wanted) {
+            let everything = gtk::Bitset::new_range(0, store.n_items());
+            self.inner.selection.set_selection(&wanted, &everything);
+        }
         if let Some(position) = scroll_target {
             self.inner
                 .column_view
                 .scroll_to(position, None, gtk::ListScrollFlags::FOCUS, None);
         }
 
-        if objects.is_empty() {
+        if visible.is_empty() {
             self.inner.empty_title.set_text(if entries.is_empty() {
                 "This folder is empty"
             } else {
@@ -656,7 +781,7 @@ impl FilePane {
         if !matches!(page.as_deref(), Some("error" | "search")) {
             self.inner
                 .stack
-                .set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
+                .set_visible_child_name(if visible.is_empty() { "empty" } else { "list" });
         }
     }
 

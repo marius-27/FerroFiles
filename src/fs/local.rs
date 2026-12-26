@@ -1,6 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::FsError;
 use super::names::validate_name;
@@ -14,14 +15,25 @@ pub struct DirListing {
     /// Entries that could not be read, e.g. deleted while listing.
     /// They do not make the whole listing fail.
     pub errors: Vec<FsError>,
+    /// The folder's own modification time just before it was read. If it is
+    /// different later, entries were added, removed or renamed since.
+    pub modified: Option<SystemTime>,
+}
+
+pub fn dir_modified(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).ok()?.modified().ok()
 }
 
 /// Lists the direct children of `dir` without following symbolic links.
 ///
 /// Fails only when the directory itself cannot be opened.
 pub fn list_dir(dir: &Path) -> Result<DirListing, FsError> {
+    let modified = dir_modified(dir);
     let read_dir = std::fs::read_dir(dir).map_err(|err| FsError::from_io(dir, err))?;
-    let mut listing = DirListing::default();
+    let mut listing = DirListing {
+        modified,
+        ..DirListing::default()
+    };
 
     for item in read_dir {
         let dir_entry = match item {
