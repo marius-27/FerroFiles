@@ -2,7 +2,7 @@
 
 Dual-pane file manager for Linux, written in Rust with GTK4 (gtk-rs).
 
-> Status: version 0.2.0, still young. Read the known limitations below
+> Status: version 0.2.1, still young. Read the known limitations below
 > before using it on important data.
 
 ## Features
@@ -72,7 +72,7 @@ Open tabs and the window size are saved in
 whose folder no longer exists open its nearest existing parent. Back/forward
 history is not saved. Only the first window restores and saves its tabs.
 
-## Known limitations (0.2.0)
+## Known limitations (0.2.1)
 
 - **Search** matches names only, not file contents. It does not follow
   symbolic links, skips `/proc` and `/sys`, and stops at 10,000 results.
@@ -224,3 +224,9 @@ hidden file):
     to reach every button; the focused control has a visible outline. With Orca
     running, buttons with only an icon are read by name, and messages under the
     list are announced.
+
+## License
+
+FerroFiles is free software under the GNU General Public License, version 3 or
+(at your option) any later version; see [LICENSE](LICENSE). It comes with no
+warranty.
