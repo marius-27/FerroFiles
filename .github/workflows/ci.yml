@@ -21,7 +21,8 @@ jobs:
     steps:
       - name: Install GTK4 and Rust
         run: |
-          pacman -Syu --noconfirm --needed gtk4 pkgconf base-devel rust git
+          pacman -Syu --noconfirm --needed gtk4 pkgconf base-devel rust git \
+            python desktop-file-utils appstream
           pkg-config --modversion gtk4
           rustc --version
 
@@ -53,3 +54,24 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+      - name: Packaging files
+        run: |
+          flatpak/cargo-sources.py --check
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net data/*.metainfo.xml
+
+      # A clean system: only the packages above. Installs, upgrades over an
+      # existing installation, starts, and uninstalls.
+      - name: Install, upgrade and uninstall
+        run: |
+          as_root() { make "$@" PREFIX=/usr/local; }
+          as_root install
+          as_root install
+          ldd /usr/local/bin/ferrofiles | (! grep 'not found')
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ferrofiles --version | grep -F "$version"
+          grep -F "<release version=\"$version\"" data/*.metainfo.xml
+          as_root uninstall
+          find /usr/local -type f | sort > /tmp/after
+          (! grep -i ferrofiles /tmp/after)

@@ -21,9 +21,12 @@ LICENSE := $(ROOT)/share/licenses/$(ID)/LICENSE
 build:
 	cargo build --release $(CARGO_FLAGS)
 
-# Does not compile again under sudo if `make` was run before.
+# Always the current sources, except under sudo: root should not compile, and
+# installs what `make` built before.
 install:
-	@test -x $(TARGET)/release/ferrofiles || $(MAKE) build
+	@if [ "$$(id -u)" != 0 ]; then $(MAKE) build; \
+	elif [ ! -x $(TARGET)/release/ferrofiles ]; then \
+		echo 'Run "make" first, without sudo.' >&2; exit 1; fi
 	$(MAKE) install-files
 
 install-files:
