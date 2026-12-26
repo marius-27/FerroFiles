@@ -263,7 +263,10 @@ fn a_read_only_destination_fails_cleanly() {
     fs::write(&file, "x").unwrap();
     fs::set_permissions(&f.to, fs::Permissions::from_mode(0o555)).unwrap();
     // Root ignores permissions; then there is nothing to test.
-    if fs::write(f.to.join("probe"), "").is_err() {
+    let probe = f.to.join("probe");
+    if fs::write(&probe, "").is_ok() {
+        fs::remove_file(&probe).unwrap();
+    } else {
         let report = copy(&file, &f.to, &mut |_| {});
         assert!(matches!(
             report.errors().next(),
